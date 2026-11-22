@@ -215,12 +215,17 @@ def ground_truth(op: dict, foothold_ts: datetime) -> list[GroundTruthStep]:
         targets = sorted({IP_TO_HOST[ip] for ip in re.findall(r"10\.10\.0\.\d+", cmd) if ip in IP_TO_HOST} - {lk["host"]})
         ab = lk["ability"]
         status = int(lk.get("status", -1))
+        # Caldera's end-of-operation cleanup (rm staged files, kill agents) is attacker
+        # activity too, but not a scenario step: tactic "cleanup" lets the evaluation
+        # leave it out of the expected chain while labeling still sees it.
+        cleanup = bool(lk.get("cleanup"))
         steps.append(GroundTruthStep(
             step_id=lk["id"], order=i,
             ts_start=parse_ts(lk.get("collect") or lk["decide"]),
             ts_end=parse_ts(lk["finish"]) if lk.get("finish") else None,
             host=lk["host"], target_hosts=targets, paw=lk["paw"], ability_id=ab["ability_id"],
-            ability_name=ab["name"], tactic=ab["tactic"], technique_id=ab["technique_id"],
+            ability_name=ab["name"] + (" (cleanup)" if cleanup else ""),
+            tactic="cleanup" if cleanup else ab["tactic"], technique_id=ab["technique_id"],
             technique_name=ab["technique_name"], command=cmd.strip(),
             outcome=STATUS.get(status, "skipped" if status < 0 else "unknown"),
             pid=int(lk["pid"]) if str(lk.get("pid", "")).isdigit() else None,
@@ -310,9 +315,9 @@ def run_one(scenario: str, seed: int, root: Path, timeout_s: int) -> Path:
     time.sleep(warmup)
     foothold_ts = place_foothold()
     op = run_operation(run_id, SCENARIOS[scenario], jitter, timeout_s)
-    steps = ground_truth(op, foothold_ts)
-    log(f"settling {settle}s for late alerts")
+    log(f"settling {settle}s for late alerts and cleanup results")
     time.sleep(settle)
+    steps = ground_truth(op, foothold_ts)  # after the settle time, so cleanup links have final status
     stop_agents()
     t1 = datetime.now(timezone.utc)
 
