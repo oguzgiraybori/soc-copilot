@@ -8,7 +8,7 @@
   :root { --ink:#1b2430; --muted:#5b6675; --accent:#2b5fab; --line:#d9dee6; --soft:#f3f6fa; --good:#1f7a4d; }
   * { box-sizing: border-box; }
   html, body { margin:0; padding:0; background:#fff; color:var(--ink); }
-  body { font-family: Cambria, Georgia, "Times New Roman", serif; font-size: 9.15pt; line-height: 1.32; }
+  body { font-family: Cambria, Georgia, "Times New Roman", serif; font-size: 9.1pt; line-height: 1.3; }
   h1, h2, .kicker, .meta, th, .tag { font-family: "Segoe UI", Calibri, Arial, sans-serif; }
   .kicker { font-size: 7.2pt; letter-spacing: .12em; color: var(--accent); font-weight: 600; text-transform: uppercase; }
   h1 { font-size: 20pt; margin: 1pt 0 0 0; letter-spacing: -.01em; }
@@ -29,7 +29,7 @@
   td { border-bottom: 1px solid var(--line); padding: 1.6pt 3pt; vertical-align: top; }
   td.s { white-space: nowrap; font-family: "Segoe UI", Calibri, Arial, sans-serif; font-size: 7.4pt; font-weight: 600; }
   .ok { color: var(--good); } .wip { color: #a86400; } .next { color: var(--muted); }
-  .foot { margin-top: 5pt; font-size: 7.4pt; color: var(--muted); border-top: 1px solid var(--line); padding-top: 3pt; display:flex; justify-content: space-between; }
+  .foot { margin-top: 5pt; font-size: 7.4pt; color: var(--muted); border-top: 1px solid var(--line); padding-top: 3pt; display:flex; justify-content: flex-end; }
 </style>
 </head>
 <body>
@@ -41,7 +41,7 @@
     <span>Track <b>Application project</b></span>
   </div>
 
-  <p class="summary"><b>In short.</b> Implementation started right after the mid-milestone review (19 Nov). The biggest change is <i>where</i> the lab runs: the cyber range, Caldera and Wazuh now run together on a cloud server instead of my laptop. As of today the lab is up and hardened, three multi-stage attack scenarios run end to end with Wazuh detecting every stage, and the core modules of SOC Copilot are implemented and unit-tested. The project is on schedule for the demo on 1/3 December.</p>
+  <p class="summary"><b>In short.</b> The biggest change since the proposal is <i>where</i> the lab runs: the cyber range, Caldera and Wazuh now run together on a cloud server instead of my laptop. As of today the lab is up and hardened, three multi-stage attack scenarios run end to end with Wazuh detecting every stage, and the core modules of SOC Copilot are implemented and unit-tested. The project is on schedule for the demo on 1/3 December.</p>
 
   <div class="cols">
     <div>
@@ -52,7 +52,7 @@
         <li><b>Detection.</b> Wazuh 4.14 manager (without the memory-heavy indexer) and an agent on every host. Containers cannot run auditd, so command lines are captured with <i>snoopy</i> and parsed by a custom Wazuh decoder; 22 generic Linux detection rules (18 for command lines, 4 for file integrity) map them to MITRE ATT&amp;CK.</li>
         <li><b>Adversary emulation.</b> MITRE Caldera 5.3.0 built from source, default credentials replaced. Three scenarios built only from Caldera's stock abilities: <b>S1</b> discovery + SSH credential reuse → lateral movement to db-01; <b>S2</b> collect, compress and exfiltrate customer data over FTP to the sink; <b>S3</b> exfiltration over the C2 channel + cron persistence. A scenario runner resets the range, plants the first agent on web-01 (assumed breach), runs the scenario and saves alerts, ground truth (time, host, ATT&amp;CK ID and outcome of every step) and benign activity as one dataset.</li>
         <li><b>First results.</b> All three scenarios ran end to end and were saved as datasets (S1/S2/S3: 16/17, 15/15 and 28/32 steps succeeded; 109–211 alerts per run), exercising 18 ATT&amp;CK techniques in total. Preliminary coverage: every successful step was followed within 15 s by at least one Wazuh alert on its host, and for 36 of 59 steps the alert shows the step's own command line. Example (S2): file dropped in /tmp → scp/ssh with host-key checking off (level 9–10) → <code>find *.csv</code> → staging → tar → <code>curl -T</code> to the sink's FTP (level 10); the stolen archive even appears as a new file on sink-01. Benign jobs (backups with tar and scp, uname, ps) raise look-alike alerts, so triage has real work to do.</li>
-        <li><b>SOC Copilot core</b> (Python). Alert ingestion; a triage classifier with leave-one-scenario-out evaluation (to be trained on the saved runs); deterministic correlation into incidents (shared host, SSH source IP of another host, shared artifacts) that also draws the attack graph; a reasoning engine whose every claim must cite alert IDs, checked in code (unknown IDs and invalid ATT&amp;CK IDs are dropped); prompt-injection flagging; an approval gate that is the only code path able to isolate a host (allowlist + audit log); and a live dashboard (attack graph, alert stream, incident view). 254 unit tests pass on synthetic data; wiring the modules into the live pipeline is under way.</li>
+        <li><b>SOC Copilot core</b> (Python). Alert ingestion; a triage classifier with leave-one-scenario-out evaluation (to be trained on the saved runs); deterministic correlation into incidents (shared host, SSH source IP of another host, shared artifacts) that also draws the attack graph; a reasoning engine whose every claim must cite alert IDs, checked in code (unknown IDs and invalid ATT&amp;CK IDs are dropped); prompt-injection flagging; an approval gate that is the only code path able to isolate a host (allowlist + audit log); and a live dashboard (attack graph, alert stream, incident view). All modules are wired into one pipeline with a live mode and an offline-replay mode; 289 unit and end-to-end tests pass on synthetic data.</li>
       </ul>
     </div>
     <div>
@@ -60,7 +60,7 @@
       <ul>
         <li><b>Lab moved from the laptop to a VPS.</b> The full stack would have competed with my development tools for the laptop's 16 GB, and a server can run batch experiments unattended. The laptop keeps the code, the evaluation and an <i>offline replay</i> mode that will also be the demo fallback.</li>
         <li><b>Google Cloud</b> instead of the planned Hetzner server, paid from the Google Cloud trial credit.</li>
-        <li><b>LLM: Google Gemini</b> (on Google Cloud) instead of Claude, because it is covered by the same trial credit. The interface stays model-agnostic, and the app keeps a US $30 spend cap with per-call cost logging.</li>
+        <li><b>LLM: Google Gemini</b> instead of Claude, covered by the same trial credit. Verified: Gemini 3.8 Flash on Vertex AI, called with the VM's own service account (no API key stored); Gemini 3.5 Flash-Lite as the smaller comparison model. The interface stays model-agnostic, with a US $30 spend cap and per-call cost logging.</li>
         <li><b>Problems solved.</b> (1) Docker image builds hung on the VM: Google Cloud's network MTU is 1460, Docker's default 1500, so large packets were dropped; fixed in Docker's config. (2) After a range reset, re-enrolling Wazuh agents delivered alerts late with identical timestamps; the runner now waits until every agent is connected. Both go into the "lessons learned" log.</li>
       </ul>
 
@@ -70,8 +70,8 @@
         <tr><td>O1 Isolated cyber range</td><td class="s ok">done</td></tr>
         <tr><td>O2 Scenarios + ground truth</td><td class="s ok">3 of 5–6 run end to end</td></tr>
         <tr><td>O3 Triage classifier</td><td class="s wip">code + tests done, needs more runs</td></tr>
-        <tr><td>O4 Correlation + LLM reasoning</td><td class="s wip">code + tests done, Gemini next</td></tr>
-        <tr><td>O5 Dashboard + approval-gated response</td><td class="s wip">code + tests done, wiring</td></tr>
+        <tr><td>O4 Correlation + LLM reasoning</td><td class="s wip">code + tests done, Gemini access verified</td></tr>
+        <tr><td>O5 Dashboard + approval-gated response</td><td class="s wip">built; first live run on the VM next</td></tr>
         <tr><td>O6 Evaluation, ablation, injection tests</td><td class="s next">next week</td></tr>
       </table>
       <p style="margin-top:3pt"><b>Risks.</b> Some techniques may go undetected inside containers (each gap will be measured and reported); triage needs enough varied runs (automated batch runs with changing noise and timing); the live demo depends on the classroom network (offline replay as fallback).</p>
@@ -83,10 +83,6 @@
         <li>Approval-gated host isolation; offline replay; evaluation harness (detection coverage, triage P/R/F1, chain reconstruction, ablation, injection robustness, cost and memory).</li>
       </ul>
     </div>
-  </div>
-
-  <div class="foot">
-    <span>SOC Copilot · interim report</span>
   </div>
 </body>
 </html>
