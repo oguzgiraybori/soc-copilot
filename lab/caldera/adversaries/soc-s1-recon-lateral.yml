@@ -1,0 +1,16 @@
+# Scenario S1: discovery on the foothold, credential discovery, lateral movement
+# over SSH to db-01, discovery there. Stock Caldera abilities only (R2.2).
+id: 0c5a1e01-50c0-4c01-9000-000000000001
+name: SOC S1 - recon and lateral movement
+description: Discovery on web-01, SSH credential reuse to db-01, discovery on db-01
+atomic_ordering:
+  - c0da588f-79f0-4263-8998-7496b1a40596 # Identify active user (T1033)
+  - 5c4dd985-89e3-4590-9b57-71fed66ff4e2 # Permission Groups Discovery (T1069.001)
+  - 5a39d7ed-45c9-4a79-b581-e5fb99e24f65 # System processes (T1057)
+  - 638fb6bb-ba39-4285-93d1-7e4775b033a8 # Find System Network Connections (T1049)
+  - 5f77ecf9-613f-4863-8d2f-ed6b447a4633 # Parse SSH known_hosts (T1018)
+  - 422526ec-27e9-429a-995b-c686a29561a4 # Dump history (T1552.003)
+  - 10a9d979-e342-418a-a9b0-002c483e0fa6 # Start agent over SSH (T1021.004)
+  - c1cd6388-3ced-48c7-a511-0434c6ba8f48 # Find local users (T1087.001)
+objective: 495a9828-cab1-44dd-a0ca-66e58177d8cc
+tags: [soc-copilot]

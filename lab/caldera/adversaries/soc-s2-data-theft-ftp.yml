@@ -1,0 +1,16 @@
+# Scenario S2: lateral movement to db-01, find + stage + compress customer data,
+# exfiltrate it to the sink over FTP, clear shell history. Stock abilities only.
+id: 0c5a1e01-50c0-4c01-9000-000000000002
+name: SOC S2 - data theft over FTP
+description: SSH to db-01, collect CSV exports, exfiltrate to sink-01 over FTP
+atomic_ordering:
+  - c0da588f-79f0-4263-8998-7496b1a40596 # Identify active user (T1033)
+  - 10a9d979-e342-418a-a9b0-002c483e0fa6 # Start agent over SSH (T1021.004)
+  - 90c2efaa-8205-480d-8bb6-61d90dbaf81b # Find files (T1005)
+  - 6469befa-748a-4b9c-a96d-f191fde47d89 # Create staging directory (T1074.001)
+  - 4e97e699-93d7-4040-b5a3-2e906a58199e # Stage sensitive files (T1074.001)
+  - 300157e5-f4ad-4569-b533-9d1fa0e74d74 # Compress staged directory (T1560.001)
+  - d754878c-17dd-46dc-891c-a993f8a10336 # Exfil archive to FTP server (T1048.003)
+  - 43b3754c-def4-4699-a673-1d85648fda6a # Avoid logs (T1070.003)
+objective: 495a9828-cab1-44dd-a0ca-66e58177d8cc
+tags: [soc-copilot]

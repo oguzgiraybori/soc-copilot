@@ -1,0 +1,19 @@
+# Scenario S3: credential hunting on web-01, lateral movement, collection on
+# db-01, exfiltration over the C2 channel, cron-based persistence. Stock only.
+id: 0c5a1e01-50c0-4c01-9000-000000000003
+name: SOC S3 - C2 exfiltration and persistence
+description: Credential hunting, SSH to db-01, exfil over C2, scheduled exfil via crontab
+atomic_ordering:
+  - bd527b63-9f9e-46e0-9816-b8434d2b8989 # Current User (T1033)
+  - de632c2d-a729-4b77-b781-6a6b09c148ba # Find private keys (T1552.004)
+  - 422526ec-27e9-429a-995b-c686a29561a4 # Dump history (T1552.003)
+  - 10a9d979-e342-418a-a9b0-002c483e0fa6 # Start agent over SSH (T1021.004)
+  - e82f39e2-56f8-4f19-8376-b007f9ac5f8a # Password Policy (T1201)
+  - 90c2efaa-8205-480d-8bb6-61d90dbaf81b # Find files (T1005)
+  - 6469befa-748a-4b9c-a96d-f191fde47d89 # Create staging directory (T1074.001)
+  - 4e97e699-93d7-4040-b5a3-2e906a58199e # Stage sensitive files (T1074.001)
+  - 300157e5-f4ad-4569-b533-9d1fa0e74d74 # Compress staged directory (T1560.001)
+  - ea713bc4-63f0-491c-9a6f-0b01d560b87e # Exfil staged directory over C2 (T1041)
+  - 110cea7a-5b03-4443-92ee-7ccefaead451 # Scheduled exfiltration via crontab (T1029)
+objective: 495a9828-cab1-44dd-a0ca-66e58177d8cc
+tags: [soc-copilot]
