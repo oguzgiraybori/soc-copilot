@@ -51,8 +51,11 @@ if ! command -v docker >/dev/null 2>&1; then
 fi
 sudo usermod -aG docker "$LAB_USER"
 # Keep container logs bounded so a long lab run cannot fill the disk.
+# MTU 1460: Google Cloud's VPC MTU. Docker's default 1500 makes larger packets
+# from containers vanish, so downloads inside image builds hang (problem P1).
 sudo tee /etc/docker/daemon.json >/dev/null <<'EOF'
 {
+  "mtu": 1460,
   "log-driver": "json-file",
   "log-opts": { "max-size": "20m", "max-file": "3" }
 }
