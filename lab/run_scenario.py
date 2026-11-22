@@ -116,17 +116,47 @@ def parse_ts(value: str) -> datetime:
 # ----------------------------------------------------------------------- steps
 
 
+def manager_agents() -> dict[str, tuple[str, str]]:
+    """Range host -> (Wazuh agent id, status), from the manager's agent list."""
+    out = compose("exec", "-T", "wazuh-manager", "/var/ossec/bin/agent_control", "-l")
+    return {m.group(2): (m.group(1), m.group(3))
+            for m in re.finditer(r"ID: (\d+), Name: ([\w-]+), IP: \S+, (\w+)", out) if m.group(2) in HOSTS}
+
+
+def started_since(t: datetime) -> set[str]:
+    """Hosts whose new agent has sent its 'agent started' event (rule 503) after t."""
+    tail = compose("exec", "-T", "wazuh-manager", "tail", "-n", "3000", "/var/ossec/logs/alerts/alerts.json")
+    hosts = set()
+    for line in tail.splitlines():
+        try:
+            a = json.loads(line)
+            if a["rule"]["id"] == "503" and parse_ts(a["timestamp"]) >= t:
+                hosts.add(a["agent"]["name"])
+        except (ValueError, KeyError):
+            continue
+    return hosts
+
+
 def reset_range(noise: int) -> None:
+    """Re-create the range hosts from their images and wait until every NEW Wazuh
+    agent is connected. The old agent entries are removed first: otherwise the
+    manager keeps them 'Active' for a while, refuses the new enrollments, and the
+    new agents buffer their events and send them minutes later with wrong alert
+    timestamps (problem P3)."""
     log(f"re-creating range hosts (noise={noise})")
+    old = manager_agents()
+    for host, (agent_id, _) in old.items():
+        compose("exec", "-T", "wazuh-manager", "/var/ossec/bin/manage_agents", "-r", agent_id)
+    t_reset = datetime.now(timezone.utc)
     compose("up", "-d", "--force-recreate", "web-01", "db-01", "ws-01", "sink-01", noise=noise)
-    for _ in range(60):
-        out = compose("exec", "-T", "wazuh-manager", "/var/ossec/bin/agent_control", "-l")
-        active = sum(1 for h in HOSTS if re.search(rf"Name: {h}, .*Active", out))
-        if active == len(HOSTS):
-            log("all 4 agents active")
+    for _ in range(90):
+        cur = manager_agents()
+        fresh = {h for h, (aid, st) in cur.items() if st == "Active" and aid != old.get(h, ("",))[0]}
+        if fresh == set(HOSTS) and started_since(t_reset) >= set(HOSTS):
+            log("all 4 new agents connected")
             return
-        time.sleep(5)
-    raise RuntimeError("Wazuh agents did not become active")
+        time.sleep(4)
+    raise RuntimeError("Wazuh agents did not reconnect after the reset")
 
 
 def clear_caldera_agents() -> None:
