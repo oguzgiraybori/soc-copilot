@@ -8,8 +8,12 @@ BENIGN_LOG=/var/log/benign/actions.jsonl
 NOISE="${BENIGN_NOISE:-1}"   # 0 = off, 1 = normal, 2 = busy, 3 = very busy
 
 benign_log() {  # benign_log <actor> <action> <detail>
-  local ts
-  ts="$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)"
+  # Timestamp with bash builtins only: running `date` here would itself show up in
+  # the command telemetry as a "discovery" command that no real user typed.
+  local now="$EPOCHREALTIME" ts frac
+  printf -v ts '%(%Y-%m-%dT%H:%M:%S)T' "${now%.*}"
+  frac="${now#*.}"
+  ts="${ts}.${frac:0:3}Z"
   printf '{"ts":"%s","host":"%s","actor":"%s","action":"%s","detail":%s}\n' \
     "$ts" "${RANGE_HOST:-$(hostname)}" "$1" "$2" "$(printf '%s' "$3" | jq -Rs .)" >> "$BENIGN_LOG"
 }
