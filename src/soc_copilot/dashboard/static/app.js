@@ -305,7 +305,9 @@ function setIncident(inc) {
   S.incidents[inc.id] = inc;
   (inc.hosts || []).forEach((h) => addHost(h));
   autoSelectIncident();
-  invalidate('graph', 'incident');
+  // Proposals too: their citation chips are numbered by the incident's current event order,
+  // so they must be redrawn with it or the same "A19" would name different alerts.
+  invalidate('graph', 'incident', 'proposals');
 }
 
 function setAnalysis(an) {
