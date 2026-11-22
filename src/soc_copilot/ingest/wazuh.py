@@ -154,6 +154,15 @@ def _is_web_access_log(decoder: str | None, location: str | None) -> bool:
 # ------------------------------------------------------------------ normalizing
 
 
+def _ip(value: Any) -> str | None:
+    """IP as text; IPv4-mapped IPv6 ("::ffff:10.10.0.12", as vsftpd logs it) becomes plain IPv4,
+    so the same host always has the same address in correlation and labeling."""
+    text = _text(value)
+    if text and text.lower().startswith("::ffff:") and "." in text:
+        return text[len("::ffff:"):]
+    return text
+
+
 def normalize_wazuh_alert(raw: dict[str, Any]) -> Alert:
     """Map one raw Wazuh 4.x alert (parsed JSON) to ``Alert``. Never raises on missing fields."""
     if not isinstance(raw, dict):
@@ -212,8 +221,8 @@ def normalize_wazuh_alert(raw: dict[str, Any]) -> Alert:
         mitre_tactics=_text_list(mitre.get("tactic")),
         decoder=decoder,
         location=location,
-        src_ip=_text(data.get("srcip")),
-        dst_ip=_text(data.get("dstip")),
+        src_ip=_ip(data.get("srcip")),
+        dst_ip=_ip(data.get("dstip")),
         full_log=full_log,
         user=_text(data.get(user_key)) if user_key else None,
         command=_text(data.get("command")),

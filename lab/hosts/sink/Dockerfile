@@ -13,4 +13,5 @@ RUN useradd -m -s /bin/bash drop && echo 'drop:Exf1lDrop-RangeOnly' | chpasswd \
 
 COPY hosts/sink/vsftpd.conf /etc/vsftpd.conf
 COPY hosts/sink/role-init.sh /opt/range/
+COPY hosts/sink/role-localfiles.xml /opt/range/role-localfiles.xml
 RUN chmod +x /opt/range/*.sh
