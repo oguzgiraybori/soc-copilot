@@ -28,6 +28,7 @@ import random
 import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -270,6 +271,58 @@ def stop_agents() -> None:
         sh("docker", "exec", CONTAINER.format(h), "bash", "-c", "pkill -f sandcat; pkill -f .sysupd; true", check=False)
 
 
+class MemorySampler:
+    """Peak memory of the whole lab stack during a run (measure 8, acceptance criterion
+    "peak memory has been recorded"). A background thread reads `docker stats` every
+    ``interval_s`` seconds and keeps, per container, the largest value seen, plus the
+    largest sum over all containers at one moment (the number that must fit in 16 GB)."""
+
+    UNITS = {"b": 1 / 2**20, "kib": 1 / 1024, "kb": 1 / 1024, "mib": 1, "mb": 1, "gib": 1024, "gb": 1024}
+
+    def __init__(self, interval_s: float = 10.0):
+        self.interval_s = interval_s
+        self.peak_total = 0.0
+        self.peak: dict[str, float] = {}
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+
+    @classmethod
+    def _mib(cls, text: str) -> float:
+        m = re.match(r"([\d.]+)\s*([A-Za-z]+)", text.strip())
+        return float(m.group(1)) * cls.UNITS.get(m.group(2).lower(), 1) if m else 0.0
+
+    def sample(self) -> None:
+        out = sh("docker", "stats", "--no-stream", "--format", "{{.Name}};{{.MemUsage}}", check=False)
+        total = 0.0
+        for line in out.splitlines():
+            name, _, usage = line.partition(";")
+            if not name.startswith("soc-lab-"):
+                continue
+            mib = self._mib(usage.split("/")[0])
+            total += mib
+            self.peak[name] = max(self.peak.get(name, 0.0), mib)
+        self.peak_total = max(self.peak_total, total)
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                self.sample()
+            except Exception:  # noqa: BLE001 - a missed sample must never break a run
+                pass
+            self._stop.wait(self.interval_s)
+
+    def start(self) -> "MemorySampler":
+        self._thread.start()
+        return self
+
+    def stop(self) -> dict:
+        self._stop.set()
+        self._thread.join(timeout=30)
+        return {"total": round(self.peak_total, 1),
+                "per_container": {k: round(v, 1) for k, v in sorted(self.peak.items())},
+                "interval_s": self.interval_s}
+
+
 def write_run(root: Path, meta: RunMeta, raw_alerts: list[dict], steps, benign) -> Path:
     d = root / meta.run_id
     d.mkdir(parents=True, exist_ok=False)
@@ -312,6 +365,7 @@ def run_one(scenario: str, seed: int, root: Path, timeout_s: int) -> Path:
     log(f"=== {run_id}: noise={noise} sleep={sleep_min}-{sleep_max} jitter={jitter} warmup={warmup}s")
 
     reset_range(noise)
+    memory = MemorySampler().start()
     clear_caldera_agents()
     api("PATCH", "/config/agents", {"sleep_min": sleep_min, "sleep_max": sleep_max, "untrusted_timer": 90, "watchdog": 0})
     t0 = datetime.now(timezone.utc)
@@ -325,13 +379,14 @@ def run_one(scenario: str, seed: int, root: Path, timeout_s: int) -> Path:
     steps = ground_truth(op, foothold_ts)  # after the settle time, so cleanup links have final status
     stop_agents()
     t1 = datetime.now(timezone.utc)
+    peak_memory = memory.stop()
 
     raw_alerts = collect_alerts(t0, t1)
     benign = collect_benign(t0, t1)
     meta = RunMeta(
         run_id=run_id, scenario=scenario, adversary_id=adversary_id, started_at=t0, ended_at=t1,
         settings={"seed": seed, "noise": noise, "agent_sleep": [sleep_min, sleep_max], "jitter": jitter,
-                  "warmup_s": warmup, "settle_s": settle, "operation_id": op["id"], "fact_source": source_id},
+                  "warmup_s": warmup, "settle_s": settle, "operation_id": op["id"], "fact_source": source_id, "peak_memory_mb": peak_memory},
         tool_versions={"caldera": "5.3.0", "wazuh": "4.14.10", "soc_copilot": git_sha()},
         hosts=HOSTS,
     )
