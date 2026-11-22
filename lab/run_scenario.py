@@ -40,12 +40,16 @@ sys.path.insert(0, str(REPO / "src"))
 from soc_copilot.models import BenignAction, GroundTruthStep, RunMeta  # noqa: E402
 
 CALDERA = "http://127.0.0.1:8888/api/v2"
-SOURCE_ID = "5f1c2e7a-4b1d-4c8e-9f00-50c0c0110001"  # lab/caldera/sources/range-facts.yml
+FACTS_DB = "5f1c2e7a-4b1d-4c8e-9f00-50c0c0110001"  # lab/caldera/sources/range-facts.yml (-> db-01)
+FACTS_WS = "5f1c2e7a-4b1d-4c8e-9f00-50c0c0110002"  # lab/caldera/sources/range-facts-ws.yml (-> ws-01)
 ATOMIC_PLANNER = "aaa7c857-37a0-4c4a-85f7-4e9f7f30e31a"
+#: scenario -> (Caldera adversary profile, fact source)
 SCENARIOS = {
-    "s1-recon-lateral": "0c5a1e01-50c0-4c01-9000-000000000001",
-    "s2-data-theft-ftp": "0c5a1e01-50c0-4c01-9000-000000000002",
-    "s3-c2-exfil-persist": "0c5a1e01-50c0-4c01-9000-000000000003",
+    "s1-recon-lateral": ("0c5a1e01-50c0-4c01-9000-000000000001", FACTS_DB),
+    "s2-data-theft-ftp": ("0c5a1e01-50c0-4c01-9000-000000000002", FACTS_DB),
+    "s3-c2-exfil-persist": ("0c5a1e01-50c0-4c01-9000-000000000003", FACTS_DB),
+    "s4-ws-pivot-impact": ("0c5a1e01-50c0-4c01-9000-000000000004", FACTS_WS),
+    "s5-ws-credential-hunt": ("0c5a1e01-50c0-4c01-9000-000000000005", FACTS_WS),
 }
 HOSTS = {"web-01": "10.10.0.11", "db-01": "10.10.0.12", "ws-01": "10.10.0.13", "sink-01": "10.10.0.99"}
 IP_TO_HOST = {ip: h for h, ip in HOSTS.items()}
@@ -175,9 +179,9 @@ def place_foothold() -> datetime:
     raise RuntimeError("foothold agent did not register")
 
 
-def run_operation(name: str, adversary_id: str, jitter: str, timeout_s: int) -> dict:
+def run_operation(name: str, adversary_id: str, source_id: str, jitter: str, timeout_s: int) -> dict:
     op = api("POST", "/operations", {
-        "name": name, "adversary": {"adversary_id": adversary_id}, "source": {"id": SOURCE_ID},
+        "name": name, "adversary": {"adversary_id": adversary_id}, "source": {"id": source_id},
         "planner": {"id": ATOMIC_PLANNER}, "group": "red", "auto_close": True,
         "jitter": jitter, "state": "running",
     })
@@ -262,7 +266,7 @@ def collect_benign(t0: datetime, t1: datetime) -> list[BenignAction]:
 
 
 def stop_agents() -> None:
-    for h in ("web-01", "db-01"):
+    for h in ("web-01", "db-01", "ws-01"):
         sh("docker", "exec", CONTAINER.format(h), "bash", "-c", "pkill -f sandcat; pkill -f .sysupd; true", check=False)
 
 
@@ -314,7 +318,8 @@ def run_one(scenario: str, seed: int, root: Path, timeout_s: int) -> Path:
     log(f"benign warm-up {warmup}s")
     time.sleep(warmup)
     foothold_ts = place_foothold()
-    op = run_operation(run_id, SCENARIOS[scenario], jitter, timeout_s)
+    adversary_id, source_id = SCENARIOS[scenario]
+    op = run_operation(run_id, adversary_id, source_id, jitter, timeout_s)
     log(f"settling {settle}s for late alerts and cleanup results")
     time.sleep(settle)
     steps = ground_truth(op, foothold_ts)  # after the settle time, so cleanup links have final status
@@ -324,9 +329,9 @@ def run_one(scenario: str, seed: int, root: Path, timeout_s: int) -> Path:
     raw_alerts = collect_alerts(t0, t1)
     benign = collect_benign(t0, t1)
     meta = RunMeta(
-        run_id=run_id, scenario=scenario, adversary_id=SCENARIOS[scenario], started_at=t0, ended_at=t1,
+        run_id=run_id, scenario=scenario, adversary_id=adversary_id, started_at=t0, ended_at=t1,
         settings={"seed": seed, "noise": noise, "agent_sleep": [sleep_min, sleep_max], "jitter": jitter,
-                  "warmup_s": warmup, "settle_s": settle, "operation_id": op["id"]},
+                  "warmup_s": warmup, "settle_s": settle, "operation_id": op["id"], "fact_source": source_id},
         tool_versions={"caldera": "5.3.0", "wazuh": "4.14.10", "soc_copilot": git_sha()},
         hosts=HOSTS,
     )

@@ -1,0 +1,19 @@
+# Scenario S4: network discovery on web-01, pivot to alice's workstation with her key,
+# collect and exfiltrate documents over the C2 channel, leave a note. Stock abilities only.
+id: 0c5a1e01-50c0-4c01-9000-000000000004
+name: SOC S4 - workstation pivot and impact
+description: Network discovery, SSH pivot to ws-01, document theft over C2, defacement note
+atomic_ordering:
+  - bd527b63-9f9e-46e0-9816-b8434d2b8989 # Current User (T1033)
+  - e8017c46-acb8-400c-a4b5-b3362b5b5baa # Network Interface Configuration (T1016)
+  - 85341c8c-4ecb-4579-8f53-43e3e91d7617 # Collect ARP details (T1018)
+  - 10a9d979-e342-418a-a9b0-002c483e0fa6 # Start agent over SSH (T1021.004)
+  - 52177cc1-b9ab-4411-ac21-2eadc4b5d3b8 # List Directory (T1083)
+  - 90c2efaa-8205-480d-8bb6-61d90dbaf81b # Find files (T1005)
+  - 6469befa-748a-4b9c-a96d-f191fde47d89 # Create staging directory (T1074.001)
+  - 4e97e699-93d7-4040-b5a3-2e906a58199e # Stage sensitive files (T1074.001)
+  - 300157e5-f4ad-4569-b533-9d1fa0e74d74 # Compress staged directory (T1560.001)
+  - ea713bc4-63f0-491c-9a6f-0b01d560b87e # Exfil staged directory over C2 (T1041)
+  - 47d08617-5ce1-424a-8cc5-c9c978ce6bf9 # Leave note (T1491)
+objective: 495a9828-cab1-44dd-a0ca-66e58177d8cc
+tags: [soc-copilot]

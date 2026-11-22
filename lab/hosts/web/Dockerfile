@@ -21,7 +21,12 @@ RUN useradd -m -s /bin/bash alice \
 COPY build/keys/backup_ed25519 /root/.ssh/id_ed25519
 COPY build/keys/backup_ed25519.pub /root/.ssh/id_ed25519.pub
 COPY build/keys/alice_ed25519.pub /home/alice/.ssh/authorized_keys
+# alice copied her private key to the web server, and root has an SSH config entry for
+# her workstation: the credential reused by scenarios S4/S5 (T1552.004 -> T1021.004).
+COPY build/keys/alice_ed25519 /home/alice/.ssh/id_ed25519
+COPY hosts/web/root_ssh_config /root/.ssh/config
 
 RUN chmod 700 /root/.ssh && chmod 600 /root/.ssh/id_ed25519 \
     && chown -R alice:alice /home/alice/.ssh && chmod 700 /home/alice/.ssh \
-    && chmod 600 /home/alice/.ssh/authorized_keys && chmod +x /opt/range/*.sh
+    && chmod 600 /home/alice/.ssh/authorized_keys /home/alice/.ssh/id_ed25519 /root/.ssh/config \
+    && chmod +x /opt/range/*.sh

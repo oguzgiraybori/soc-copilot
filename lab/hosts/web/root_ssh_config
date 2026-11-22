@@ -1,0 +1,5 @@
+# Admin convenience on web-01: reach alice's workstation with her key.
+# Bad practice, on purpose: it is the credential an attacker reuses in scenarios S4/S5.
+Host 10.10.0.13 ws-01
+    User alice
+    IdentityFile /home/alice/.ssh/id_ed25519
