@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SOC Copilot – Interim Progress Report</title>
+<style>
+  @page { size: A4; margin: 11mm 13mm 10mm 13mm; }
+  :root { --ink:#1b2430; --muted:#5b6675; --accent:#2b5fab; --line:#d9dee6; --soft:#f3f6fa; --good:#1f7a4d; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; padding:0; background:#fff; color:var(--ink); }
+  body { font-family: Cambria, Georgia, "Times New Roman", serif; font-size: 9.15pt; line-height: 1.32; }
+  h1, h2, .kicker, .meta, th, .tag { font-family: "Segoe UI", Calibri, Arial, sans-serif; }
+  .kicker { font-size: 7.2pt; letter-spacing: .12em; color: var(--accent); font-weight: 600; text-transform: uppercase; }
+  h1 { font-size: 20pt; margin: 1pt 0 0 0; letter-spacing: -.01em; }
+  .sub { font-style: italic; color: var(--muted); font-size: 10pt; margin: 0 0 4pt 0; }
+  .meta { display:flex; gap: 14pt; font-size: 7.8pt; color: var(--muted); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 3pt 0; margin-bottom: 5pt; }
+  .meta b { color: var(--ink); font-weight: 600; }
+  h2 { font-size: 9.6pt; color: var(--accent); margin: 6pt 0 2.5pt 0; padding-bottom: 1pt; border-bottom: 1px solid var(--line); }
+  h2 .n { color: var(--muted); font-weight: 400; margin-right: 3pt; }
+  p { margin: 0 0 3pt 0; }
+  ul { margin: 0; padding-left: 11pt; }
+  li { margin: 0 0 2.2pt 0; }
+  li b, p b { font-family: "Segoe UI", Calibri, Arial, sans-serif; font-weight: 600; font-size: 8.6pt; }
+  code { font-family: Consolas, "Courier New", monospace; font-size: 7.9pt; background: var(--soft); padding: 0 1.5pt; border-radius: 2px; }
+  .summary { background: var(--soft); border-left: 3px solid var(--accent); padding: 4pt 6pt; margin: 0 0 3pt 0; }
+  .cols { display: grid; grid-template-columns: 1.18fr 1fr; gap: 11pt; }
+  table { border-collapse: collapse; width: 100%; font-size: 8.1pt; margin-top: 1pt; }
+  th { text-align: left; font-size: 7pt; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line); padding: 1.5pt 3pt; }
+  td { border-bottom: 1px solid var(--line); padding: 1.6pt 3pt; vertical-align: top; }
+  td.s { white-space: nowrap; font-family: "Segoe UI", Calibri, Arial, sans-serif; font-size: 7.4pt; font-weight: 600; }
+  .ok { color: var(--good); } .wip { color: #a86400; } .next { color: var(--muted); }
+  .foot { margin-top: 5pt; font-size: 7.4pt; color: var(--muted); border-top: 1px solid var(--line); padding-top: 3pt; display:flex; justify-content: space-between; }
+</style>
+</head>
+<body>
+  <div class="kicker">Interim progress report</div>
+  <h1>SOC Copilot</h1>
+  <div class="sub">An AI assistant for the SOC analyst, on a self-built cyber range</div>
+  <div class="meta">
+    <span>Date <b>22 November 2026</b></span>
+    <span>Track <b>Application project</b></span>
+  </div>
+
+  <p class="summary"><b>In short.</b> Implementation started right after the mid-milestone review (19 Nov). The biggest change is <i>where</i> the lab runs: the cyber range, Caldera and Wazuh now run together on a cloud server instead of my laptop. As of today the lab is up and hardened, three multi-stage attack scenarios run end to end with Wazuh detecting every stage, and the core modules of SOC Copilot are implemented and unit-tested. The project is on schedule for the demo on 1/3 December.</p>
+
+  <div class="cols">
+    <div>
+      <h2><span class="n">1</span>What has been done</h2>
+      <ul>
+        <li><b>Hardened cloud lab.</b> Google Cloud VM (e2-standard-4: 4 vCPU, 16 GB RAM, Ubuntu 24.04). Key-only SSH, root login off, host firewall. A port check from outside the server confirms that only SSH answers; Caldera, Wazuh and the dashboard listen on localhost and are reached through an SSH tunnel.</li>
+        <li><b>Cyber range, one command.</b> <code>lab/up.sh</code> builds and starts it from a clean state: <i>web-01</i> (web server, attacker foothold), <i>db-01</i> (database with fake customer data), <i>ws-01</i> (employee workstation), <i>sink-01</i> (exfiltration sink). Hosts are on an internal Docker network with no internet (checked automatically: no DNS, no route out). Each host produces benign activity — web browsing, admin SSH sessions, backups, monitoring — and logs it as benign ground truth. The whole lab uses about 0.5 GB of RAM during attack runs, so the 16 GB server has ample headroom.</li>
+        <li><b>Detection.</b> Wazuh 4.14 manager (without the memory-heavy indexer) and an agent on every host. Containers cannot run auditd, so command lines are captured with <i>snoopy</i> and parsed by a custom Wazuh decoder; 22 generic Linux detection rules (18 for command lines, 4 for file integrity) map them to MITRE ATT&amp;CK.</li>
+        <li><b>Adversary emulation.</b> MITRE Caldera 5.3.0 built from source, default credentials replaced. Three scenarios built only from Caldera's stock abilities: <b>S1</b> discovery + SSH credential reuse → lateral movement to db-01; <b>S2</b> collect, compress and exfiltrate customer data over FTP to the sink; <b>S3</b> exfiltration over the C2 channel + cron persistence. A scenario runner resets the range, plants the first agent on web-01 (assumed breach), runs the scenario and saves alerts, ground truth (time, host, ATT&amp;CK ID and outcome of every step) and benign activity as one dataset.</li>
+        <li><b>First results.</b> All three scenarios ran end to end and were saved as datasets (S1/S2/S3: 16/17, 15/15 and 28/32 steps succeeded; 109–211 alerts per run), exercising 18 ATT&amp;CK techniques in total. Preliminary coverage: every successful step was followed within 15 s by at least one Wazuh alert on its host, and for 36 of 59 steps the alert shows the step's own command line. Example (S2): file dropped in /tmp → scp/ssh with host-key checking off (level 9–10) → <code>find *.csv</code> → staging → tar → <code>curl -T</code> to the sink's FTP (level 10); the stolen archive even appears as a new file on sink-01. Benign jobs (backups with tar and scp, uname, ps) raise look-alike alerts, so triage has real work to do.</li>
+        <li><b>SOC Copilot core</b> (Python). Alert ingestion; a triage classifier with leave-one-scenario-out evaluation (to be trained on the saved runs); deterministic correlation into incidents (shared host, SSH source IP of another host, shared artifacts) that also draws the attack graph; a reasoning engine whose every claim must cite alert IDs, checked in code (unknown IDs and invalid ATT&amp;CK IDs are dropped); prompt-injection flagging; an approval gate that is the only code path able to isolate a host (allowlist + audit log); and a live dashboard (attack graph, alert stream, incident view). 254 unit tests pass on synthetic data; wiring the modules into the live pipeline is under way.</li>
+      </ul>
+    </div>
+    <div>
+      <h2><span class="n">2</span>New developments and changes</h2>
+      <ul>
+        <li><b>Lab moved from the laptop to a VPS.</b> The full stack would have competed with my development tools for the laptop's 16 GB, and a server can run batch experiments unattended. The laptop keeps the code, the evaluation and an <i>offline replay</i> mode that will also be the demo fallback.</li>
+        <li><b>Google Cloud</b> instead of the planned Hetzner server, paid from the Google Cloud trial credit.</li>
+        <li><b>LLM: Google Gemini</b> (on Google Cloud) instead of Claude, because it is covered by the same trial credit. The interface stays model-agnostic, and the app keeps a US $30 spend cap with per-call cost logging.</li>
+        <li><b>Problems solved.</b> (1) Docker image builds hung on the VM: Google Cloud's network MTU is 1460, Docker's default 1500, so large packets were dropped; fixed in Docker's config. (2) After a range reset, re-enrolling Wazuh agents delivered alerts late with identical timestamps; the runner now waits until every agent is connected. Both go into the "lessons learned" log.</li>
+      </ul>
+
+      <h2><span class="n">3</span>How it is going</h2>
+      <table>
+        <tr><th>Part (proposal objective)</th><th>Status</th></tr>
+        <tr><td>O1 Isolated cyber range</td><td class="s ok">done</td></tr>
+        <tr><td>O2 Scenarios + ground truth</td><td class="s ok">3 of 5–6 run end to end</td></tr>
+        <tr><td>O3 Triage classifier</td><td class="s wip">code + tests done, needs more runs</td></tr>
+        <tr><td>O4 Correlation + LLM reasoning</td><td class="s wip">code + tests done, Gemini next</td></tr>
+        <tr><td>O5 Dashboard + approval-gated response</td><td class="s wip">code + tests done, wiring</td></tr>
+        <tr><td>O6 Evaluation, ablation, injection tests</td><td class="s next">next week</td></tr>
+      </table>
+      <p style="margin-top:3pt"><b>Risks.</b> Some techniques may go undetected inside containers (each gap will be measured and reported); triage needs enough varied runs (automated batch runs with changing noise and timing); the live demo depends on the classroom network (offline replay as fallback).</p>
+
+      <h2><span class="n">4</span>Next steps (to the demo)</h2>
+      <ul>
+        <li>Batch runs of all scenarios → automatic labels → train and evaluate triage.</li>
+        <li>Live pipeline on the VM; Gemini narratives and incident reports with verified citations.</li>
+        <li>Approval-gated host isolation; offline replay; evaluation harness (detection coverage, triage P/R/F1, chain reconstruction, ablation, injection robustness, cost and memory).</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="foot">
+    <span>SOC Copilot · interim report</span>
+  </div>
+</body>
+</html>
