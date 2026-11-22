@@ -13,9 +13,10 @@ docker build -q -t soc/range-base:latest hosts/base
 "${COMPOSE[@]}" build -q
 
 echo "==> starting from a clean state"
-"${COMPOSE[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
-"${COMPOSE[@]}" up -d
+"${COMPOSE[@]}" --profile copilot down -v --remove-orphans >/dev/null 2>&1 || true
+mkdir -p ../runs ../models ../state
+"${COMPOSE[@]}" --profile copilot up -d --build
 
 ./scripts/wait_ready.sh
 ./scripts/check_isolation.sh
-echo "==> lab is up. Tunnel from the laptop:  ssh -N -L 8888:127.0.0.1:8888 -L 8000:127.0.0.1:8000 soc@<vps>"
+echo "==> lab is up (Copilot live on 127.0.0.1:8000). Tunnel from the laptop:  ssh -N -L 8888:127.0.0.1:8888 -L 8000:127.0.0.1:8000 soc@<vps>"
