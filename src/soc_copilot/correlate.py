@@ -14,8 +14,10 @@ next to "new-incident:" and "isolation:" lines for the other changes:
   lateral-src-ip    the alert's src_ip is the IP of another range host A that is in an
                     open incident -> join, edge A -> alert host.
   shared-artifact   a file hash (syscheck sha256), a file name under /tmp, /var/tmp or
-                    /dev/shm, or a command line (>= 12 chars) was already seen on another
-                    host of an open incident -> join, edge from the host that had it first.
+                    /dev/shm, or a suspicious command line (>= 12 chars, rule level >= 6)
+                    was already seen on another host of an open incident -> join, edge
+                    from the host that had it first. Routine commands (ps, uptime, netstat
+                    of monitoring jobs) run on every host and prove no link.
   merge             the alert links two or more open incidents -> they are merged into
                     the oldest one, which keeps its id; the others are closed.
   idle-close        no new alert for ``close_after_s`` seconds -> closed.
@@ -55,6 +57,7 @@ IDLE_CLOSE = "idle-close"
 
 COMMAND_LEVEL = 7  # a command-execution alert at this level or above marks its host compromised
 MIN_COMMAND_LEN = 12  # shorter command lines ("id", "uname -a") are too common to link hosts
+MIN_COMMAND_LINK_LEVEL = 6  # below this, commands are routine (monitoring ps/netstat) and link nothing
 TEMP_DIRS = ("/tmp/", "/var/tmp/", "/dev/shm/")  # world-writable dirs where attackers stage files
 # sha256 of empty content: every touched or truncated file has it, so it proves no link.
 EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -535,7 +538,7 @@ def _artifacts(alert: Alert) -> list[tuple[str, str]]:
             if item not in found:
                 found.append(item)
     command = (alert.command or "").strip()
-    if len(command) >= MIN_COMMAND_LEN:
+    if len(command) >= MIN_COMMAND_LEN and alert.rule_level >= MIN_COMMAND_LINK_LEVEL:
         found.append(("command line", "command:" + command))
     return found
 

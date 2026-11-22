@@ -123,10 +123,18 @@ def test_temp_file_name_and_long_command_link_hosts():
     c = Correlator(HOSTS)
     c.add(alert("b1", 0, "web-01", command="uname -a"))  # 8 chars: too short to link
     assert c.add(alert("b2", 5, "db-01", command="uname -a"))[0].id == "INC-0002"
-    c.add(alert("b3", 10, "ws-01", command="find / -name '*.sql'"))  # INC-0003
-    [inc] = c.add(alert("b4", 20, "sink-01", command="find / -name '*.sql'"))
+    c.add(alert("b3", 10, "ws-01", level=6, command="find / -name '*.sql'"))  # INC-0003
+    [inc] = c.add(alert("b4", 20, "sink-01", level=6, command="find / -name '*.sql'"))
     assert inc.id == "INC-0003" and inc.hosts == ["ws-01", "sink-01"]
     assert [(e.src, e.dst) for e in inc.edges] == [("ws-01", "sink-01")]
+
+
+def test_routine_low_level_commands_do_not_link_hosts():
+    # Monitoring jobs run the same ps/netstat lines on every host (real lab data, 22 Nov).
+    c = Correlator(HOSTS)
+    c.add(alert("m1", 0, "web-01", level=4, command="ps aux --sort=-%mem | head -5"))
+    [inc] = c.add(alert("m2", 5, "db-01", level=4, command="ps aux --sort=-%mem | head -5"))
+    assert inc.id == "INC-0002" and inc.edges == []
 
 
 def test_non_temp_paths_and_empty_file_hash_do_not_link():
@@ -139,9 +147,9 @@ def test_non_temp_paths_and_empty_file_hash_do_not_link():
 
 def test_repeat_on_origin_host_does_not_reverse_the_artifact_edge():
     c = Correlator(HOSTS)
-    c.add(alert("a1", 0, "web-01", command="curl -s http://10.10.0.99/u"))
-    c.add(alert("a2", 10, "db-01", command="curl -s http://10.10.0.99/u"))
-    [inc] = c.add(alert("a3", 20, "web-01", command="curl -s http://10.10.0.99/u"))
+    c.add(alert("a1", 0, "web-01", level=10, command="curl -s http://10.10.0.99/u"))
+    c.add(alert("a2", 10, "db-01", level=10, command="curl -s http://10.10.0.99/u"))
+    [inc] = c.add(alert("a3", 20, "web-01", level=10, command="curl -s http://10.10.0.99/u"))
     assert [(e.src, e.dst, e.alert_ids) for e in inc.edges] == [("web-01", "db-01", ["a1", "a2"])]
 
 
