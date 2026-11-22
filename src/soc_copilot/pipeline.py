@@ -352,6 +352,7 @@ def process_run(
     quiet_s: float = 8.0,
     max_interval_s: float = 45.0,
     overwrite: bool = False,
+    out_dir: str | Path | None = None,
 ) -> ProcessResult:
     """Run the whole pipeline offline over a saved run and record its outputs (R7.5).
 
@@ -364,35 +365,40 @@ def process_run(
     stays "pending". ``triage`` defaults to the rule baseline, ``hosts`` to the run's
     meta.hosts and ``allowlist`` to those hosts. Existing outputs are only replaced with
     ``overwrite=True``, so a recorded live session is never lost by accident.
+
+    ``out_dir``: record the three files in ``<out_dir>/copilot/`` instead of the run's own
+    copilot/ folder, so the saved run is not touched (the evaluation harness, R10, processes
+    each run once per set-up). ``RunDir(out_dir).read_events()`` reads them back.
     """
     run = run_dir if isinstance(run_dir, RunDir) else RunDir.open(run_dir)
+    out = run if out_dir is None else RunDir(out_dir)  # where the outputs are recorded
     meta = run.meta
     hosts = dict(hosts or meta.hosts)
     if not hosts:
         raise ValueError(f"{run.path}: meta.json lists no hosts; pass hosts=")
-    outputs = [run.path / name for name in (EVENTS_FILE, AUDIT_FILE, LLM_CALLS_FILE)]
+    outputs = [out.path / name for name in (EVENTS_FILE, AUDIT_FILE, LLM_CALLS_FILE)]
     if not overwrite and any(path.is_file() and path.stat().st_size > 0 for path in outputs):
-        raise FileExistsError(f"{run.path / 'copilot'} already holds Copilot outputs; "
+        raise FileExistsError(f"{out.path / 'copilot'} already holds Copilot outputs; "
                               "pass overwrite=True (soc-copilot process --force) to replace them")
     for path in outputs:
         path.unlink(missing_ok=True)
 
     alerts = sorted(run.read_alerts(), key=lambda alert: alert.ts)  # stable: ties keep file order
     clock = SimulatedClock(alerts[0].ts if alerts else meta.started_at)
-    recorder = JsonlRecorder(run.path / EVENTS_FILE)
+    recorder = JsonlRecorder(out.path / EVENTS_FILE)
     bus = EventBus(recorder=recorder, clock=clock)
     # The same wiring create_app does in live mode: dashboard state + gate -> events.
     state = DashboardState(hosts=hosts)
     bus.add_listener(state.apply)
     gate = ApprovalGate(hosts if allowlist is None else allowlist, SimulatedExecutor(),
-                        AuditLog(run.path / AUDIT_FILE))
+                        AuditLog(out.path / AUDIT_FILE))
     gate.listeners.append(functools.partial(publish_gate_change, bus, state))
 
     triage = triage if triage is not None else RuleBaselineTriage()
     triage.reset_context()
     pipeline = Pipeline(
         triage, Correlator(hosts, gap_s=gap_s, close_after_s=close_after_s, compromise_level=compromise_level),
-        reasoner, gate, bus, ledger=ledger, run=run, clock=clock,
+        reasoner, gate, bus, ledger=ledger, run=out, clock=clock,
         min_events=min_events, quiet_s=quiet_s, max_interval_s=max_interval_s,
     )
     bus.publish("status", {"message": f"Offline run {run.run_id}: triage {triage.version}, "
