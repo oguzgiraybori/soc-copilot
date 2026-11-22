@@ -34,7 +34,7 @@ class FakeModels:
         return self.response
 
 
-def provider(response=None, error=None, model="gemini-2.5-flash", **kw):
+def provider(response=None, error=None, model="gemini-3.8-flash", **kw):
     client = SimpleNamespace(models=FakeModels(response, error))
     return GeminiProvider(model, client=client, **kw), client.models
 
@@ -44,20 +44,20 @@ def test_request_uses_structured_json_output_and_system_instruction():
     out, call = p.complete("SYSTEM", "USER", SCHEMA, "incident_analysis")
     assert out == {"ok": True} and call.ok
     sent = models.calls[0]
-    assert sent["model"] == "gemini-2.5-flash" and sent["contents"] == "USER"
+    assert sent["model"] == "gemini-3.8-flash" and sent["contents"] == "USER"
     cfg = sent["config"]
     assert cfg["system_instruction"] == "SYSTEM"
     assert cfg["response_mime_type"] == "application/json"
     assert "$defs" not in json.dumps(cfg["response_json_schema"])  # refs inlined
-    assert cfg["thinking_config"] == {"thinking_budget": 1024}
+    assert cfg["thinking_config"] == {"thinking_level": "low"}
 
 
 def test_metering_counts_thinking_as_output():
     p, _ = provider(fake_response(prompt=10_000, out=1_000, thoughts=2_000))
     _, call = p.complete("s", "u", SCHEMA, "incident_analysis")
     assert call.input_tokens == 10_000 and call.output_tokens == 3_000
-    assert call.cost_usd == pytest.approx(call_cost("gemini-2.5-flash", 10_000, 3_000))
-    assert call.cost_usd == pytest.approx((10_000 * 0.30 + 3_000 * 2.50) / 1e6)
+    assert call.cost_usd == pytest.approx(call_cost("gemini-3.8-flash", 10_000, 3_000))
+    assert call.cost_usd == pytest.approx((10_000 * 0.75 + 3_000 * 3.75) / 1e6)
     ledger = SpendLedger(cap_usd=30.0)
     ledger.record(call)
     assert ledger.total_usd == pytest.approx(call.cost_usd)
@@ -82,16 +82,16 @@ def test_blocked_prompt_invalid_json_and_api_errors():
     assert out == {} and not call.ok and "429" in call.error
 
 
-def test_gemini3_uses_thinking_level_and_unknown_models_are_refused():
-    p, models = provider(fake_response(), model="gemini-3-pro-preview")
+def test_lite_model_has_no_thinking_config_and_unknown_models_are_refused():
+    p, models = provider(fake_response(), model="gemini-3.5-flash-lite")
     p.complete("s", "u", SCHEMA, "x")
-    assert models.calls[0]["config"]["thinking_config"] == {"thinking_level": "low"}
+    assert "thinking_config" not in models.calls[0]["config"]
     with pytest.raises(ValueError):
         GeminiProvider("gemini-unknown", client=SimpleNamespace(models=FakeModels()))
 
 
 def test_all_gemini_models_have_prices():
-    for m in ("gemini-2.5-flash", "gemini-2.5-pro", "gemini-3-pro-preview"):
+    for m in ("gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"):
         assert m in PRICES
 
 

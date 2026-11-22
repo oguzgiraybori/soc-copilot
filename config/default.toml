@@ -6,8 +6,8 @@
 #   [llm]
 #   provider = "template"
 #
-# No secrets here: the Anthropic API key lives in the git-ignored file named by
-# llm.api_key_file and is read only by the app (brief §11, D11).
+# No secrets here: Gemini on Vertex AI uses the VM's service account (no key); other
+# providers read their key from a git-ignored file named here (brief §8).
 # Relative paths are relative to the project root (the folder that holds config/).
 
 [range]
@@ -52,12 +52,17 @@ quiet_s = 8
 max_interval_s = 45
 
 [llm]
-provider = "anthropic"          # anthropic | ollama | mock | template (no LLM)
-model = "claude-haiku-5-5"      # claude-sonnet-5-5 for the demo and the model comparison
-api_key_file = "secrets/anthropic_api_key"   # git-ignored (.gitignore: secrets/)
-effort = "low"
+# Layer 2 model (R6.3, decisions D14/D15): Google Gemini on Vertex AI, paid from the Google
+# Cloud trial credit. On the VPS it is called with the VM's own service account (no API key).
+provider = "gemini"             # gemini | anthropic | ollama | mock | template (no LLM)
+model = "gemini-3.8-flash"      # small-model comparison: gemini-3.5-flash-lite
+effort = "low"                  # thinking depth (Gemini thinking level / Claude effort)
 max_tokens = 8000
-spend_cap_usd = 30.0
+spend_cap_usd = 30.0            # app-level hard cap over every call in the spend ledger (R6.4)
+vertex_project = ""             # "" = the service account's own project
+vertex_location = "global"
+gemini_api_key_file = ""        # "" = Vertex AI; or a git-ignored file with a Gemini API key
+api_key_file = "secrets/anthropic_api_key"   # only for provider = "anthropic" (git-ignored)
 ollama_url = "http://127.0.0.1:11434"
 
 [server]

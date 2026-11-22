@@ -28,7 +28,7 @@ from soc_copilot.config import Config, load_config
 
 log = logging.getLogger("soc_copilot")
 
-REASONERS = ("template", "mock", "anthropic", "ollama")
+REASONERS = ("template", "mock", "gemini", "anthropic", "ollama")
 
 
 # ------------------------------------------------------------------ building blocks
@@ -63,9 +63,10 @@ def make_ledger(kind: str, config: Config):
 
 
 def make_reasoner(kind: str, config: Config, ledger, model: str | None = None):
-    """TemplateReasoner, or LLMReasoner with the mock / Anthropic / Ollama provider (R6.3).
+    """TemplateReasoner, or LLMReasoner with the mock / Gemini / Anthropic / Ollama provider (R6.3).
 
-    Without the API key file the Anthropic reasoner falls back to the template (and says so).
+    Without credentials (no service account on the laptop, no key file) a hosted reasoner
+    falls back to the template (and says so).
     """
     from soc_copilot.reasoning import (
         AnthropicProvider,
@@ -81,6 +82,18 @@ def make_reasoner(kind: str, config: Config, ledger, model: str | None = None):
         return TemplateReasoner(allowlist)
     if kind == "mock":
         return LLMReasoner(MockProvider(echo_analysis), ledger, allowlist)
+    if kind == "gemini":
+        from soc_copilot.reasoning.gemini import GeminiProvider
+
+        try:
+            provider = GeminiProvider(model or config.llm.model, project=config.llm.vertex_project or None,
+                                      location=config.llm.vertex_location,
+                                      api_key_file=config.llm.gemini_api_key_file or None,
+                                      max_tokens=config.llm.max_tokens, thinking=config.llm.effort)
+        except Exception as exc:  # noqa: BLE001 - no credentials or SDK on this machine
+            log.warning("Gemini unavailable (%s) -> using the template reasoner (no LLM)", exc)
+            return TemplateReasoner(allowlist)
+        return LLMReasoner(provider, ledger, allowlist)
     if kind == "anthropic":
         try:
             provider = AnthropicProvider(model or config.llm.model, api_key_file=config.llm.api_key_file,
@@ -386,7 +399,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("process", help="run the pipeline offline over a saved run (records copilot/)")
     p.add_argument("run", metavar="RUN", help="run folder")
     p.add_argument("--reasoner", choices=REASONERS, default="template",
-                   help="template = no LLM (default); mock = LLM path with a canned model; anthropic costs money")
+                   help="template = no LLM (default); mock = LLM path with a canned model; gemini/anthropic cost money")
     p.add_argument("--model", help="LLM model (default: config llm.model)")
     p.add_argument("--triage", help="triage model file, or 'baseline' (default: config paths.triage_model)")
     p.add_argument("--force", action="store_true", help="replace the run's existing copilot/ outputs")

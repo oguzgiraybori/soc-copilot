@@ -30,7 +30,7 @@ def test_defaults_describe_the_range():
     assert sorted(config.range.allowlist) == sorted(config.range.hosts)  # R8.3
     assert set(config.range.containers) == set(config.range.hosts)
     assert config.range.network == "soc-lab_range"  # compose project "soc-lab", network "range"
-    assert (config.llm.provider, config.llm.model, config.llm.spend_cap_usd) == ("anthropic", "claude-haiku-5-5", 30.0)
+    assert (config.llm.provider, config.llm.model, config.llm.spend_cap_usd) == ("gemini", "gemini-3.8-flash", 30.0)
     assert (config.server.host, config.server.port) == ("127.0.0.1", 8000)  # localhost only (R11.3)
     assert (config.analysis.min_events, config.analysis.quiet_s, config.analysis.max_interval_s) == (2, 8, 45)
     # Relative paths are resolved against the project root; a POSIX absolute path stays as it is.
@@ -52,9 +52,9 @@ def test_local_toml_overrides_key_by_key(config_dir):
                                            encoding="utf-8")
     config = load_config(config_dir)
     assert config.llm.provider == "template"
-    assert config.llm.model == "claude-haiku-5-5"  # untouched keys keep their default
+    assert config.llm.model == "gemini-3.8-flash"  # untouched keys keep their default
     assert config.paths.runs_dir == config_dir.parent / "data" / "runs"
-    assert load_config(config_dir, use_local=False).llm.provider == "anthropic"
+    assert load_config(config_dir, use_local=False).llm.provider == "gemini"
 
 
 @pytest.mark.parametrize("local, message", [

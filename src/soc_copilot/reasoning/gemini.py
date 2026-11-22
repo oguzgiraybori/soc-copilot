@@ -30,19 +30,18 @@ from soc_copilot.reasoning.providers import _new_call
 
 #: Default model. Check what the project can use with ``list_models()`` and set the
 #: model in the config (llm.model); Flash for normal use, Pro for the demo/comparison.
-DEFAULT_MODEL = "gemini-2.5-flash"
+DEFAULT_MODEL = "gemini-3.8-flash"
 DEFAULT_API_KEY_FILE = Path("secrets") / "gemini_api_key"
 
-#: US $ per million tokens (input, output) on Vertex AI for prompts up to 200K tokens,
-#: November 2026 list prices; thinking tokens are billed as output. Verify against the
-#: Google Cloud pricing page before relying on totals - the cap only needs them to be
-#: in the right range, and Google's billing report is the source of truth.
+#: US $ per million tokens (input, output), standard tier, valid through 31 Dec 2026, from
+#: Google's Gemini pricing page (22 Nov 2026); thinking tokens are billed as output.
+#: These are the models this trial project can call (checked with scripts/gemini_check.py);
+#: Pro and 4.x models need a paid billing account. Google's billing report stays the source
+#: of truth - the cap only needs the right order of magnitude.
 GEMINI_PRICES: dict[str, tuple[float, float]] = {
-    "gemini-2.5-flash-lite": (0.10, 0.40),
-    "gemini-2.5-flash": (0.30, 2.50),
-    "gemini-2.5-pro": (1.25, 10.00),
-    "gemini-3-flash-preview": (0.50, 3.00),
-    "gemini-3-pro-preview": (2.00, 12.00),
+    "gemini-3.8-flash": (0.75, 3.75),
+    "gemini-3.6-flash": (0.75, 3.75),
+    "gemini-3.5-flash-lite": (0.30, 2.50),
 }
 PRICES.update(GEMINI_PRICES)  # so the shared SpendLedger can meter and cap Gemini calls
 
@@ -90,6 +89,10 @@ def make_client(*, vertexai: bool = True, project: str | None = None, location: 
                              retry_options=types.HttpRetryOptions(attempts=attempts))
     if api_key_file is not None:
         return genai.Client(api_key=read_gemini_key(api_key_file), http_options=http)
+    if project is None:  # the service account's own project (Application Default Credentials)
+        import google.auth
+
+        _, project = google.auth.default()
     return genai.Client(vertexai=vertexai, project=project, location=location, http_options=http)
 
 
@@ -110,25 +113,25 @@ class GeminiProvider:
         self.client = client or make_client(vertexai=vertexai, project=project, location=location,
                                             api_key_file=api_key_file, timeout_s=timeout_s)
 
-    def _thinking_config(self) -> dict:
-        # Gemini 2.5 takes a token budget; Gemini 3 takes a level. "low" keeps cost and latency down:
-        # the incident structure is already built by the correlator, the model only explains it.
-        if self.model.startswith("gemini-2.5"):
-            budget = {"none": 0, "low": 1024, "medium": 4096, "high": 8192}.get(self.thinking, 1024)
-            if self.model.startswith("gemini-2.5-pro"):
-                budget = max(budget, 128)  # 2.5 Pro cannot turn thinking off
-            return {"thinking_budget": budget}
+    def _thinking_config(self) -> dict | None:
+        """Gemini 3.x takes a thinking level. "low" keeps cost and latency down: the incident
+        structure is already built by the correlator, the model only has to explain it."""
+        if "lite" in self.model:
+            return None  # the lite models do not think by default
         return {"thinking_level": "low" if self.thinking in ("none", "low") else "high"}
 
     def build_config(self, system: str, schema: dict) -> dict:
         """GenerateContentConfig fields (kept as a dict so tests can check them)."""
-        return {
+        config = {
             "system_instruction": system,
             "response_mime_type": "application/json",
             "response_json_schema": inline_refs(schema),
             "max_output_tokens": self.max_tokens,
-            "thinking_config": self._thinking_config(),
         }
+        thinking = self._thinking_config()
+        if thinking is not None:
+            config["thinking_config"] = thinking
+        return config
 
     def complete(self, system: str, user: str, schema: dict, purpose: str) -> tuple[dict, LLMCall]:
         config = self.build_config(system, schema)

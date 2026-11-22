@@ -5,7 +5,7 @@ Why: modules take explicit constructor arguments and never read configuration th
 holds every default, so the values can be read and defended in one place; machine-specific
 changes (a VPS path, the template reasoner on the laptop) go into local.toml, which is
 merged on top key by key. Secrets are never in either file: the API key stays in its own
-git-ignored file (llm.api_key_file), read only by the Anthropic provider.
+git-ignored file, read only by its provider; Gemini on Vertex AI needs no key at all.
 
 An unknown key raises an error, so a typo in local.toml cannot be silently ignored.
 Relative paths are resolved against the project root (the folder that holds config/).
@@ -60,13 +60,16 @@ class AnalysisConfig:
 
 @dataclass(frozen=True)
 class LLMConfig:
-    provider: str  # anthropic | ollama | mock | template
+    provider: str  # gemini | anthropic | ollama | mock | template
     model: str
-    api_key_file: Path
-    effort: str
+    api_key_file: Path  # Anthropic key file (provider "anthropic" only)
+    effort: str  # thinking depth: Gemini thinking level/budget, Claude effort
     max_tokens: int
     spend_cap_usd: float
     ollama_url: str
+    vertex_project: str  # "" = the project of the VM's service account (ADC)
+    vertex_location: str
+    gemini_api_key_file: str  # "" = Vertex AI with the service account, no key at all
 
 
 @dataclass(frozen=True)
