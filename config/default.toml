@@ -1,0 +1,67 @@
+# SOC Copilot configuration: the defaults, kept in git.
+#
+# Machine-specific changes go into config/local.toml (git-ignored). It is merged on top of
+# this file key by key, so it only needs the keys that differ, e.g. on the laptop:
+#
+#   [llm]
+#   provider = "template"
+#
+# No secrets here: the Anthropic API key lives in the git-ignored file named by
+# llm.api_key_file and is read only by the app (brief §11, D11).
+# Relative paths are relative to the project root (the folder that holds config/).
+
+[range]
+# Range hosts (R1.1): name -> IP on the range LAN 10.10.0.0/24.
+hosts = { web-01 = "10.10.0.11", db-01 = "10.10.0.12", ws-01 = "10.10.0.13", sink-01 = "10.10.0.99" }
+# Short role labels for the dashboard's attack graph.
+roles = { web-01 = "web server", db-01 = "database server", ws-01 = "workstation (alice)", sink-01 = "exfil sink" }
+# Docker names used by containment (R8). The compose file (lab/docker-compose.yml, project
+# "soc-lab") declares the network "range", and Docker Compose prefixes the project name:
+# the real network is "soc-lab_range" and the containers are "soc-lab-<service>-1".
+network = "soc-lab_range"
+containers = { web-01 = "soc-lab-web-01-1", db-01 = "soc-lab-db-01-1", ws-01 = "soc-lab-ws-01-1", sink-01 = "soc-lab-sink-01-1" }
+# Hosts the approval gate may isolate (R8.3). Everything else is refused in code.
+allowlist = ["web-01", "db-01", "ws-01", "sink-01"]
+
+[paths]
+# Wazuh's alert stream (R3.2): inside the copilot container the wazuh-logs volume is mounted
+# at /var/ossec/logs. When the Copilot runs directly on the VPS, set the volume's host path
+# in config/local.toml.
+alerts_file = "/var/ossec/logs/alerts/alerts.json"
+runs_dir = "runs"
+# Trained triage model (soc-copilot train). If the file is missing, the rule baseline is used.
+triage_model = "models/triage.joblib"
+# Spend ledger of all hosted LLM calls; the spend cap counts everything in it (R6.4).
+spend_ledger = "state/spend.jsonl"
+
+[triage]
+# Rule baseline used until a model is trained: keep alerts with this level or an ATT&CK id.
+baseline_min_level = 7
+
+[correlation]
+gap_s = 900             # same-host-window: largest gap that still joins an incident
+close_after_s = 1800    # idle-close: no new alert for this long -> incident closed
+compromise_level = 10   # a kept alert at this Wazuh level or above marks its host compromised
+
+[analysis]
+# When the Layer 2 reasoner looks at an incident (pipeline.py): once it has at least
+# min_events events and has been quiet for quiet_s seconds, but at the latest every
+# max_interval_s seconds while it keeps growing. One analysis at a time per incident.
+min_events = 2
+quiet_s = 8
+max_interval_s = 45
+
+[llm]
+provider = "anthropic"          # anthropic | ollama | mock | template (no LLM)
+model = "claude-haiku-5-5"      # claude-sonnet-5-5 for the demo and the model comparison
+api_key_file = "secrets/anthropic_api_key"   # git-ignored (.gitignore: secrets/)
+effort = "low"
+max_tokens = 8000
+spend_cap_usd = 30.0
+ollama_url = "http://127.0.0.1:11434"
+
+[server]
+# Bound to localhost only; the dashboard is reached through an SSH tunnel (R11.3).
+host = "127.0.0.1"
+port = 8000
+title = "SOC Copilot"

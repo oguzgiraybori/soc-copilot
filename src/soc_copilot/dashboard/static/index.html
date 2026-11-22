@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SOC Copilot</title>
+  <!-- Everything is served locally: no CDN at runtime, so offline replay works (R7.5). -->
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <!-- Top bar: mode, clock, alert counters, LLM spend, replay controls -->
+  <header id="topbar">
+    <div class="brand">
+      <span id="title">SOC Copilot</span>
+      <span id="mode-badge" class="badge mode-live">LIVE</span>
+    </div>
+    <div id="clock" class="clock" title="Local time (replay: time of the replayed alerts)">--:--:--</div>
+    <div class="counters">
+      <span class="counter">Received <b id="count-received">0</b></span>
+      <span class="counter">Kept <b id="count-kept">0</b></span>
+      <span class="counter">Set aside <b id="count-aside">0</b></span>
+    </div>
+    <div id="spend" class="spend" title="Hosted LLM spend against the cap (R6.4)">LLM $0.00</div>
+    <div id="replay-controls" class="replay-controls" hidden>
+      <button type="button" class="btn small" data-replay="play">Play</button>
+      <button type="button" class="btn small" data-replay="pause">Pause</button>
+      <button type="button" class="btn small" data-speed="1">1x</button>
+      <button type="button" class="btn small" data-speed="5">5x</button>
+      <button type="button" class="btn small" data-speed="20">20x</button>
+    </div>
+    <label class="analyst">Analyst <input id="analyst" type="text" value="analyst" maxlength="64" autocomplete="off"></label>
+    <span id="conn" class="conn conn-wait">connecting</span>
+    <div id="status-msg" class="status-msg"></div>
+  </header>
+
+  <div id="toast" class="toast" role="alert" hidden></div>
+
+  <main>
+    <!-- Left: live attack graph (R7.1) -->
+    <section id="graph-panel" class="panel">
+      <h2>Attack graph</h2>
+      <div id="graph" aria-label="Attack graph: hosts and attacker movement"></div>
+      <ul class="legend" aria-label="Host states">
+        <li><span class="swatch clean"></span>clean</li>
+        <li><span class="swatch suspicious"></span>suspicious</li>
+        <li><span class="swatch compromised"></span>compromised</li>
+        <li><span class="swatch isolated"></span>isolated</li>
+        <li><span class="arrow-sample"></span>attacker movement (first seen)</li>
+      </ul>
+    </section>
+
+    <!-- Right: incident view (R7.3), containment proposal (R8), audit log (R8.4) -->
+    <section id="side" class="panel">
+      <nav id="incident-tabs" class="incident-tabs" aria-label="Incidents"></nav>
+      <div id="injection-banner" class="injection-banner" role="alert" hidden></div>
+      <div id="proposals"></div>
+      <div id="incident"></div>
+      <section class="audit-panel">
+        <h2>Audit log</h2>
+        <ol id="audit" class="audit"></ol>
+      </section>
+    </section>
+  </main>
+
+  <!-- Bottom: live alert stream, what triage kept and what it set aside (R7.2) -->
+  <section id="stream">
+    <div class="stream-col">
+      <h2>Kept <span id="kept-n" class="muted">0</span></h2>
+      <table class="alerts">
+        <thead><tr><th>Time</th><th>Host</th><th>Level</th><th>Rule</th><th>Score</th></tr></thead>
+        <tbody id="kept-rows"></tbody>
+      </table>
+    </div>
+    <div class="stream-col">
+      <h2>Set aside <span id="aside-n" class="muted">0</span></h2>
+      <table class="alerts">
+        <thead><tr><th>Time</th><th>Host</th><th>Level</th><th>Rule</th><th>Score</th></tr></thead>
+        <tbody id="aside-rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Alert detail: opened from a citation chip or an alert row -->
+  <dialog id="alert-dialog" class="alert-dialog" aria-label="Alert detail">
+    <div class="dialog-head">
+      <span>Alert detail</span>
+      <button type="button" id="alert-close" class="btn small">Close</button>
+    </div>
+    <div id="alert-body"></div>
+  </dialog>
+
+  <script src="/static/vendor/cytoscape.min.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
