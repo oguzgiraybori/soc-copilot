@@ -1,0 +1,11 @@
+nginx -t
+systemctl reload nginx
+tail -f /var/log/nginx/access.log
+df -h
+tar czf /var/backups/www.tar.gz -C /var/www html
+scp /var/backups/www.tar.gz deploy@10.10.0.12:/srv/backups/
+ssh deploy@10.10.0.12
+ls -la /srv/backups
+exit
+vim /etc/nginx/sites-available/default
+nginx -s reload

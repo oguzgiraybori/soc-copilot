@@ -32,3 +32,6 @@ Thumbs.db
 .vscode/
 .idea/
 *.swp
+
+# Lab build outputs (generated keys, rendered configs)
+lab/build/

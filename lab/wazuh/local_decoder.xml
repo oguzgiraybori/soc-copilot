@@ -1,0 +1,15 @@
+<!--
+  SOC Copilot lab: decoder for snoopy command-execution logs (decision D8).
+  Input (syslog, program "snoopy"), format set in lab/hosts/base/snoopy.ini:
+    user=root uid=0 sid=812 ppid=811 tty=(none) cwd=/root filename=/usr/bin/whoami: whoami
+  Output fields (alert.data.*): srcuser, uid, sid, ppid, tty, cwd, filename, command
+-->
+<decoder name="snoopy-range">
+  <program_name>^snoopy$</program_name>
+</decoder>
+
+<decoder name="snoopy-range-fields">
+  <parent>snoopy-range</parent>
+  <regex type="pcre2">^user=(\S+) uid=(\d+) sid=(\d+) ppid=(\d+) tty=(\S+) cwd=(\S+) filename=(\S+): (.*)$</regex>
+  <order>srcuser, uid, sid, ppid, tty, cwd, filename, command</order>
+</decoder>

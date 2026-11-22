@@ -1,0 +1,8 @@
+Host web-01
+    HostName 10.10.0.11
+Host db-01
+    HostName 10.10.0.12
+Host *
+    StrictHostKeyChecking accept-new
+    ConnectTimeout 5
+    BatchMode yes

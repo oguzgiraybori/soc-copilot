@@ -1,0 +1,103 @@
+# SOC Copilot lab (runs on the VPS). Start/stop with lab/up.sh and lab/down.sh.
+#
+# Safety (brief §8, R11.3): the only published ports are bound to 127.0.0.1 and are
+# reached from the laptop through an SSH tunnel. Range hosts sit only on internal
+# networks: no route to the internet (R1.2).
+name: soc-lab
+
+x-range-env: &range-env
+  WAZUH_MANAGER: wazuh-manager
+  WAZUH_REGISTRATION_PASSWORD: ${WAZUH_REGISTRATION_PASSWORD:?run lab/up.sh}
+  BENIGN_NOISE: ${BENIGN_NOISE:-1}
+
+networks:
+  range:            # the company LAN (+ attacker C2 path). Containment disconnects hosts from it.
+    internal: true
+    ipam:
+      config: [{ subnet: 10.10.0.0/24 }]
+  mgmt-web:  { internal: true }   # one Wazuh channel per host: isolation keeps telemetry,
+  mgmt-db:   { internal: true }   # and hosts cannot reach each other over it (decision D9)
+  mgmt-ws:   { internal: true }
+  mgmt-sink: { internal: true }
+  ops: {}           # only for ports published on 127.0.0.1
+
+volumes:
+  wazuh-logs: {}    # alerts.json lives here; the Copilot reads it (R3.2)
+
+services:
+  wazuh-manager:
+    build: ./wazuh
+    image: soc/wazuh-manager:4.14.10
+    hostname: wazuh-manager
+    restart: unless-stopped
+    environment:
+      API_USERNAME: ${WAZUH_API_USER:?run lab/up.sh}
+      API_PASSWORD: ${WAZUH_API_PASSWORD:?run lab/up.sh}
+    volumes:
+      - wazuh-logs:/var/ossec/logs
+      - ./wazuh/ossec.conf:/wazuh-config-mount/etc/ossec.conf:ro
+      - ./wazuh/local_rules.xml:/wazuh-config-mount/etc/rules/local_rules.xml:ro
+      - ./wazuh/local_decoder.xml:/wazuh-config-mount/etc/decoders/local_decoder.xml:ro
+      - ./secrets/authd.pass:/wazuh-config-mount/etc/authd.pass:ro
+    networks: [mgmt-web, mgmt-db, mgmt-ws, mgmt-sink]
+    mem_limit: 2g
+
+  caldera:
+    image: soc/caldera:5.3.0
+    hostname: caldera
+    restart: unless-stopped
+    command: ["--log", "INFO"]          # no --insecure: uses conf/local.yml with our own credentials (R11.4)
+    volumes:
+      - ./build/caldera-local.yml:/usr/src/app/conf/local.yml:ro
+      - ./caldera/adversaries:/usr/src/app/data/adversaries
+      - ./caldera/sources:/usr/src/app/data/sources
+    networks:
+      range: { ipv4_address: 10.10.0.200 }
+      ops: {}
+    ports:
+      - "127.0.0.1:8888:8888"           # UI/API only via SSH tunnel
+    mem_limit: 2g
+
+  web-01:
+    build: { context: ., dockerfile: hosts/web/Dockerfile }
+    image: soc/range-web:latest
+    hostname: web-01
+    restart: unless-stopped
+    environment: { <<: *range-env, RANGE_HOST: web-01 }
+    networks:
+      range: { ipv4_address: 10.10.0.11 }
+      mgmt-web: {}
+    mem_limit: 768m
+
+  db-01:
+    build: { context: ., dockerfile: hosts/db/Dockerfile }
+    image: soc/range-db:latest
+    hostname: db-01
+    restart: unless-stopped
+    environment: { <<: *range-env, RANGE_HOST: db-01 }
+    networks:
+      range: { ipv4_address: 10.10.0.12 }
+      mgmt-db: {}
+    mem_limit: 768m
+
+  ws-01:
+    build: { context: ., dockerfile: hosts/ws/Dockerfile }
+    image: soc/range-ws:latest
+    hostname: ws-01
+    restart: unless-stopped
+    environment: { <<: *range-env, RANGE_HOST: ws-01 }
+    networks:
+      range: { ipv4_address: 10.10.0.13 }
+      mgmt-ws: {}
+    mem_limit: 512m
+
+  sink-01:
+    build: { context: ., dockerfile: hosts/sink/Dockerfile }
+    image: soc/range-sink:latest
+    hostname: sink-01
+    restart: unless-stopped
+    environment: { <<: *range-env, RANGE_HOST: sink-01, BENIGN_NOISE: "0" }
+    networks:
+      range: { ipv4_address: 10.10.0.99 }
+      mgmt-sink: {}
+    mem_limit: 384m

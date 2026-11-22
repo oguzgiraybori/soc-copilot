@@ -1,0 +1,194 @@
+<!--
+  SOC Copilot lab: detection rules (Wazuh "existing tool, configured").
+
+  These are generic Linux detections of the kind a SOC writes from public guidance
+  (similar in spirit to Sigma's linux process_creation rules). They are deliberately
+  NOT tailored to the exact commands of our scenarios, and ordinary admin work
+  (backups with tar, scp, uname, ps, ...) triggers several of them too, so that
+  separating attack from noise is a real problem for the triage layer (R1.4, R4).
+
+  100200-100249 : snoopy command lines (one alert per suspicious command)
+  100250-100269 : file-integrity (FIM) refinements
+-->
+<group name="local,snoopy,process,">
+
+  <!-- Every snoopy line; level 0 = decoded but no alert on its own. -->
+  <rule id="100200" level="0">
+    <decoded_as>snoopy-range</decoded_as>
+    <description>snoopy: command executed</description>
+  </rule>
+
+  <rule id="100201" level="3">
+    <if_sid>100200</if_sid>
+    <field name="command" type="pcre2">^(sudo\s+)?(whoami|id|groups|hostname|uname|w|who|last|lastlog|uptime|date -u)(\s|$)</field>
+    <description>Host/user information command: $(command)</description>
+    <mitre><id>T1033</id><id>T1082</id></mitre>
+    <group>discovery,</group>
+  </rule>
+
+  <rule id="100202" level="5">
+    <if_sid>100200</if_sid>
+    <field name="command" type="pcre2">(^|[\s;|&amp;(])(sudo\s+)?(ifconfig|netstat|arp|route|ss\s+-|ip\s+(a|addr|r|route|n|neigh))(\s|$)</field>
+    <description>Network configuration/connection discovery: $(command)</description>
+    <mitre><id>T1016</id><id>T1049</id></mitre>
+    <group>discovery,</group>
+  </rule>
+
+  <rule id="100203" level="4">
+    <if_sid>100200</if_sid>
+    <field name="command" type="pcre2">^(sudo\s+)?ps(\s|$)</field>
+    <description>Process listing: $(command)</description>
+    <mitre><id>T1057</id></mitre>
+    <group>discovery,</group>
+  </rule>
+
+  <rule id="100204" level="6">
+    <if_sid>100200</if_sid>
+    <field name="command" type="pcre2">/etc/(passwd|group)|getent\s+(passwd|group)|/etc/pam\.d/|/etc/login\.defs</field>
+    <description>Account or password-policy discovery: $(command)</description>
+    <mitre><id>T1087.001</id><id>T1201</id></mitre>
+    <group>discovery,</group>
+  </rule>
+
+  <rule id="100205" level="9">
+    <if_sid>100200</if_sid>
+    <field name="command" type="pcre2">\.ssh/(id_|known_hosts|authorized_keys|config)|\.bash_history|/etc/shadow|\*\$\{i\}|\.(pem|key|ppk|p12|pfx|gpg|pgp)\b</field>
+    <description>Access to credential material (keys, history, shadow): $(command)</description>
+    <mitre><id>T1552.004</id><id>T1552.003</id></mitre>
+    <group>credential_access,</group>
+  </rule>
+
+  <rule id="100206" level="6">
+    <if_sid>100200</if_sid>
+    <field name="command" type="pcre2">^find\s+/(\s|$)|^find\s+/(home|srv|root|etc|var)\b.*-name</field>
+    <description>File search across the file system: $(command)</description>
+    <mitre><id>T1083</id><id>T1005</id></mitre>
+    <group>discovery,collection,</group>
+  </rule>
+
+  <rule id="100207" level="7">
+    <if_sid>100200</if_sid>
+    <field name="command" type="pcre2">^(tar|zip|7z|gzip|gpg)\s.*(-[a-zA-Z]*c|\s-c|a\s)</field>
+    <description>Archive created: $(command)</description>
+    <mitre><id>T1560.001</id></mitre>
+    <group>collection,</group>
+  </rule>
+
+  <rule id="100208" level="6">
+    <if_sid>100200</if_sid>
+    <field name="command" type="pcre2">^mkdir\s+(-p\s+)?\S*stag|^cp\s.*(staged|/tmp/|/dev/shm/)</field>
+    <description>Data staged in a working directory: $(command)</description>
+    <mitre><id>T1074.001</id></mitre>
+    <group>collection,</group>
+  </rule>
+
+  <rule id="100209" level="10">
+    <if_sid>100200</if_sid>
+    <field name="command" type="pcre2">curl\s.*(\s-T\s|--upload-file|\s-F\s|--form|--data-binary)|ftp://|^scp\s|wget\s.*--post-file|\bnc\s.*\d+\.\d+\.\d+\.\d+</field>
+    <description>Data transfer to another host: $(command)</description>
+    <mitre><id>T1048</id><id>T1041</id></mitre>
+    <group>exfiltration,</group>
+  </rule>
+
+  <rule id="100210" level="9">
+    <if_sid>100200</if_sid>
+    <field name="command" type="pcre2">^(ssh|scp)\s.*StrictHostKeyChecking=no</field>
+    <description>Remote login/copy with host-key checking disabled: $(command)</description>
+    <mitre><id>T1021.004</id></mitre>
+    <group>lateral_movement,</group>
+  </rule>
+
+  <rule id="100211" level="8">
+    <if_sid>100200</if_sid>
+    <field name="command" type="pcre2">^crontab\s+(?!-l)</field>
+    <description>Crontab replaced or edited: $(command)</description>
+    <mitre><id>T1053.003</id></mitre>
+    <group>persistence,</group>
+  </rule>
+
+  <rule id="100212" level="9">
+    <if_sid>100200</if_sid>
+    <field name="command" type="pcre2">history\s+-c|unset\s+HISTFILE|rm\s.*\.bash_history|touch\s+-(t|r|d)\s</field>
+    <description>Defense evasion: history or timestamps tampered: $(command)</description>
+    <mitre><id>T1070.003</id><id>T1070.006</id></mitre>
+    <group>defense_evasion,</group>
+  </rule>
+
+  <rule id="100213" level="11">
+    <if_sid>100200</if_sid>
+    <field name="filename" type="pcre2">^/(tmp|dev/shm|var/tmp)/|^/home/[^/]+/[^/]+$|^/root/[^/]+$</field>
+    <description>Program executed from a temporary or home directory: $(filename)</description>
+    <mitre><id>T1059.004</id><id>T1204.002</id></mitre>
+    <group>execution,</group>
+  </rule>
+
+  <rule id="100214" level="7">
+    <if_sid>100200</if_sid>
+    <field name="command" type="pcre2">sudo\s+-l|find\s.*-perm\s|getcap\s</field>
+    <description>Privilege escalation discovery: $(command)</description>
+    <mitre><id>T1548</id></mitre>
+    <group>privilege_escalation,discovery,</group>
+  </rule>
+
+  <rule id="100215" level="8">
+    <if_sid>100200</if_sid>
+    <field name="command" type="pcre2">curl\s.*(/file/download|\s-o\s|\s-O\s)|wget\s+http</field>
+    <description>File downloaded with curl/wget: $(command)</description>
+    <mitre><id>T1105</id></mitre>
+    <group>command_and_control,</group>
+  </rule>
+
+  <rule id="100216" level="12">
+    <if_sid>100200</if_sid>
+    <field name="command" type="pcre2">\b(nmap|masscan|linpeas|LinEnum|mimipenguin|hydra)\b</field>
+    <description>Known offensive tool executed: $(command)</description>
+    <mitre><id>T1046</id></mitre>
+    <group>discovery,</group>
+  </rule>
+
+  <rule id="100217" level="7">
+    <if_sid>100200</if_sid>
+    <field name="command" type="pcre2">^(python3?|perl)\s+-(c|e)\s|base64\s+-d</field>
+    <description>Inline interpreter or decoded payload: $(command)</description>
+    <mitre><id>T1059.006</id><id>T1140</id></mitre>
+    <group>execution,</group>
+  </rule>
+
+  <rule id="100218" level="3">
+    <if_sid>100200</if_sid>
+    <field name="command" type="pcre2">^(ls|pwd|cat|which|crontab\s+-l)(\s|$)</field>
+    <description>Ordinary file/directory command: $(command)</description>
+    <mitre><id>T1083</id></mitre>
+    <group>discovery,</group>
+  </rule>
+</group>
+
+<group name="local,syscheck,">
+  <rule id="100250" level="7">
+    <if_sid>554</if_sid>
+    <field name="file" type="pcre2">^/(tmp|dev/shm|var/tmp)/</field>
+    <description>File added to a temporary directory: $(file)</description>
+    <mitre><id>T1105</id><id>T1074.001</id></mitre>
+  </rule>
+
+  <rule id="100251" level="10">
+    <if_sid>550,554</if_sid>
+    <field name="file" type="pcre2">/\.ssh/authorized_keys$</field>
+    <description>SSH authorized_keys changed: $(file)</description>
+    <mitre><id>T1098.004</id></mitre>
+  </rule>
+
+  <rule id="100252" level="10">
+    <if_sid>550,554</if_sid>
+    <field name="file" type="pcre2">^/var/spool/cron/|^/etc/cron</field>
+    <description>Scheduled task changed: $(file)</description>
+    <mitre><id>T1053.003</id></mitre>
+  </rule>
+
+  <rule id="100253" level="8">
+    <if_sid>550,553</if_sid>
+    <field name="file" type="pcre2">/\.bash_history$</field>
+    <description>Shell history modified or deleted: $(file)</description>
+    <mitre><id>T1070.003</id></mitre>
+  </rule>
+</group>
