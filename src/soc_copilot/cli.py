@@ -242,8 +242,69 @@ def cmd_serve(args: argparse.Namespace, config: Config) -> int:
 
 
 def cmd_eval(args: argparse.Namespace, config: Config) -> int:
-    print("eval: not implemented yet (the evaluation harness, ARCHITECTURE 4.10, is built later)")
-    return 1
+    """One command regenerates every metric, table and figure from the saved runs (R10.2).
+
+    Measures 1-5 and 8 always; measure 6 (ablation) with --ablation and measure 7 (injection)
+    with --injection. The default reasoner is the template: offline, no LLM spend. A real model
+    (--reasoner anthropic) is metered by the persistent spend ledger and its answers are
+    recorded, so --reasoner recorded can regenerate the same tables later without new calls.
+    """
+    from soc_copilot.eval import evaluate, load_runs, save_results
+    from soc_copilot.eval.experiments import ablation_experiment, injection_experiment
+    from soc_copilot.eval.harness import Layer2
+    from soc_copilot.eval.report import write_report
+
+    runs_root = Path(args.runs) if args.runs else config.paths.runs_dir
+    out_dir = Path(args.out) if args.out else config.root / "results"
+    kind = args.reasoner
+    real = kind not in ("template", "mock", "recorded")
+    provider = ledger = None
+    if real:
+        reasoner = make_reasoner(kind, config, make_ledger(kind, config), args.model)
+        provider, ledger = getattr(reasoner, "provider", None), getattr(reasoner, "ledger", None)
+        if provider is None:
+            print(f"eval: no usable {kind} provider (see the warning above)", file=sys.stderr)
+            return 1
+    corr, ana = config.correlation, config.analysis
+    process_options = {"gap_s": corr.gap_s, "close_after_s": corr.close_after_s,
+                       "compromise_level": corr.compromise_level, "min_events": ana.min_events,
+                       "quiet_s": ana.quiet_s, "max_interval_s": ana.max_interval_s,
+                       "max_analyses": ana.max_analyses}
+
+    results = evaluate(runs_root, out_dir, kind, args.model, args.triage_kind, provider=provider, ledger=ledger,
+                       process_options=process_options, write=False)
+    runs = load_runs(runs_root)
+    layer2 = Layer2(kind, args.model, provider=provider, ledger=ledger,
+                    recordings_dir=out_dir / "llm_recordings")
+    if args.ablation:
+        results["ablation"] = ablation_experiment(
+            runs, out_dir, provider=layer2.provider, ledger=layer2.ledger, triage_kind=args.triage_kind,
+            runs_per_scenario=args.runs_per_scenario, process_kwargs=process_options)
+    if args.injection:
+        results["injection"] = injection_experiment(
+            runs, out_dir, reasoner_factory=layer2.reasoner, triage_kind=args.triage_kind,
+            runs_per_scenario=args.runs_per_scenario, process_kwargs=process_options)
+    layer2.save_recordings()
+    save_results(results, out_dir)
+    written = write_report(results, out_dir)
+
+    print(f"evaluated {results['meta']['runs']} runs ({', '.join(results['meta']['scenarios'])}), "
+          f"reasoner {kind}; {len(written)} tables/figures in {out_dir}")
+    cov = results["coverage"]["totals"]
+    print(f"  coverage: {cov['steps_detected']}/{cov['steps_executed']} executed steps detected, "
+          f"{cov['techniques_detected']}/{cov['techniques_executed']} techniques")
+    for row in results["triage"]["rows"]:
+        if row["held_out"] == "pooled":
+            print(f"  triage {row['kind']} (pooled over held-out scenarios): "
+                  f"P {row['precision']:.2f} R {row['recall']:.2f} F1 {row['f1']:.2f}")
+    chain = results["chain"]["summary"]
+    print(f"  chain (full pipeline): step recall {chain.get('step_recall')}, invented {chain.get('invented_steps')}")
+    if "ablation" in results:
+        for setup, block in results["ablation"]["by_setup"].items():
+            print(f"  ablation {setup}: step recall {block.get('step_recall')}, invented {block.get('invented_steps')}")
+    if "injection" in results:
+        print(f"  injection share changed: {results['injection']['share_changed']}")
+    return 0
 
 
 # ------------------------------------------------------------------ serve helpers
@@ -421,7 +482,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--simulated", action="store_true", help="live: simulated executor instead of Docker (rehearsal)")
     p.set_defaults(func=cmd_serve)
 
-    p = sub.add_parser("eval", help="evaluation harness (not implemented yet)")
+    p = sub.add_parser("eval", help="regenerate every metric, table and figure from the saved runs (R10.2)")
+    p.add_argument("--runs", help="runs folder (default: config paths.runs_dir)")
+    p.add_argument("--out", help="results folder (default: results/)")
+    p.add_argument("--reasoner", choices=("template", "mock", "recorded", "anthropic", "gemini", "ollama"),
+                   default="template", help="template (default) = no LLM; recorded = replay earlier LLM answers; "
+                                            "anthropic/gemini cost money")
+    p.add_argument("--model", help="LLM model (default: config llm.model)")
+    p.add_argument("--triage-kind", choices=("logreg", "rf", "baseline"), default="logreg")
+    p.add_argument("--ablation", action="store_true", help="also measure 6 (three set-ups)")
+    p.add_argument("--injection", action="store_true", help="also measure 7 (planted prompt injections)")
+    p.add_argument("--runs-per-scenario", type=int, default=1,
+                   help="runs per scenario for --ablation/--injection (default 1)")
     p.set_defaults(func=cmd_eval)
     return parser
 
