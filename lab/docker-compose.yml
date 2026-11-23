@@ -75,7 +75,8 @@ services:
       - ../runs:/app/runs
       - ../models:/app/models:ro
       - ../state:/app/state
-    networks: [ops]                     # outbound only: Vertex AI (Gemini) + GCE metadata for credentials
+      - ../secrets:/app/secrets:ro      # git-ignored API key file, read only by the app (brief §11)
+    networks: [ops]                     # outbound only: the LLM API
     ports:
       - "127.0.0.1:8000:8000"           # dashboard only via SSH tunnel (R11.3)
     profiles: [copilot]

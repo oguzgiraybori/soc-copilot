@@ -53,17 +53,20 @@ max_interval_s = 45
 max_analyses = 20       # per incident: a long-running incident must not keep calling a paid model
 
 [llm]
-# Layer 2 model (R6.3, decisions D14/D15): Google Gemini on Vertex AI, paid from the Google
-# Cloud trial credit. On the VPS it is called with the VM's own service account (no API key).
-provider = "gemini"             # gemini | anthropic | ollama | mock | template (no LLM)
-model = "gemini-3.8-flash"      # small-model comparison: gemini-3.5-flash-lite
-effort = "low"                  # thinking depth (Gemini thinking level / Claude effort)
+# Layer 2 model (R6.3, decision D18): Claude through the Anthropic API, as in the brief.
+# Haiku 5.5 by default; Sonnet 5.5 for the demo and the model comparison. The API key lives in
+# the git-ignored file below, read only by the app (never exported to the shell, brief §11).
+provider = "anthropic"          # anthropic | gemini | ollama | mock | template (no LLM)
+model = "claude-haiku-5-5"      # demo / model comparison: claude-sonnet-5-5
+effort = "low"                  # thinking depth (Claude effort / Gemini thinking level)
 max_tokens = 8000
 spend_cap_usd = 30.0            # app-level hard cap over every call in the spend ledger (R6.4)
+# Gemini (decisions D14/D15, P5) stays available as a provider: Vertex AI refused the
+# free-trial account, so it is not the default.
 vertex_project = ""             # "" = the service account's own project
 vertex_location = "global"
 gemini_api_key_file = ""        # "" = Vertex AI; or a git-ignored file with a Gemini API key
-api_key_file = "secrets/anthropic_api_key"   # only for provider = "anthropic" (git-ignored)
+api_key_file = "secrets/anthropic_api_key"   # git-ignored (.gitignore: secrets/)
 ollama_url = "http://127.0.0.1:11434"
 
 [server]
