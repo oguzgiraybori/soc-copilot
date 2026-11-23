@@ -674,13 +674,23 @@ function chip(alertId, inc) {
 
 // ------------------------------------------- containment proposals (R8)
 
+// What the proposals panel showed last time (see renderProposals).
+let proposalsShown = '';
+
 function renderProposals() {
   const box = $('proposals');
-  box.replaceChildren();
   // Open questions first, then isolated hosts (they carry the Reconnect button), then the newest.
   const rank = (p) => ({ pending: 0, executed: 1 })[p.status] ?? 2;
   const all = Object.values(S.proposals).sort((a, b) => rank(a) - rank(b) || ms(b.created_at) - ms(a.created_at));
   const inc = S.incidents[S.selected];
+  // Redraw only when something visible changed. During an attack the incident changes every
+  // second; replacing the cards each time would swap the Approve button under the analyst's
+  // mouse and swallow the click (found in the live containment test, 23 Nov).
+  const shown = JSON.stringify([S.selected, all.map((p) => [p.id, p.status, p.incident_id, p.decided_by,
+    p.decided_at, p.result, p.rationale, (p.alert_ids || []).map((id) => chip(id, inc).textContent)])]);
+  if (shown === proposalsShown) return;
+  proposalsShown = shown;
+  box.replaceChildren();
   // Open questions in other incidents: offer to jump there.
   for (const p of all) {
     if (p.status !== 'pending' || p.incident_id === S.selected) continue;
