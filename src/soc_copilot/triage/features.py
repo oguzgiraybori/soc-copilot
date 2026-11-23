@@ -113,7 +113,11 @@ class FeatureExtractor:
             "rule_id": alert.rule_id,  # one-hot: "rule_id=5715"
             "rule_level": min(max(alert.rule_level, 0), MAX_RULE_LEVEL) / MAX_RULE_LEVEL,
             "rule_groups": sorted(set(alert.rule_groups)),  # multi-hot: "rule_groups=sshd"
-            "host": alert.host,  # one-hot: "host=web-01"
+            # No host identity on purpose (decision D19): with it, the model learned "ws-01 is
+            # never attacked" from scenarios that never touched ws-01, and missed half of the
+            # attack alerts of a held-out scenario that did (recall 0.54). An alert is judged by
+            # what it says, not by which machine raised it; burst and novelty below are still
+            # computed per host.
             "has_mitre": 1 if alert.mitre_ids else 0,
             "mitre": sorted(set(alert.mitre_ids)),  # multi-hot: "mitre=T1082"
             "user_is_root": 1 if user_is_root else 0,

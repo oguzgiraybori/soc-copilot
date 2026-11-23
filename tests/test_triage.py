@@ -207,7 +207,7 @@ def test_feature_dict_contents():
     assert f["rule_id"] == "100200"
     assert f["rule_level"] == pytest.approx(6 / MAX_RULE_LEVEL)
     assert f["rule_groups"] == ["discovery", "linux_command", "snoopy"]
-    assert f["decoder"] == "snoopy" and f["host"] == "web-01"
+    assert f["decoder"] == "snoopy" and "host" not in f  # no host identity (D19)
     assert f["has_mitre"] == 1 and f["mitre"] == ["T1087.001"]
     assert f["user_is_root"] == 1 and f["has_command"] == 1
     assert f["burst_60s"] == 0 and f["novel_rule_on_host"] == 1
