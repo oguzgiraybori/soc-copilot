@@ -354,17 +354,21 @@ def git_sha() -> str:
         return "unknown"
 
 
-def run_one(scenario: str, seed: int, root: Path, timeout_s: int) -> Path:
+def run_one(scenario: str, seed: int, root: Path, timeout_s: int, *, reset: bool = True,
+            warmup_s: int | None = None) -> Path:
     rng = random.Random(seed)
     noise = rng.choice([1, 2, 3])
     sleep_min, sleep_max = rng.choice([(2, 5), (3, 8), (5, 12)])
     jitter = rng.choice(["2/4", "3/6", "4/8"])
-    warmup = rng.randint(45, 120)
+    warmup = rng.randint(45, 120) if warmup_s is None else warmup_s
     settle = 45
     run_id = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%S}_{scenario}_s{seed}"
     log(f"=== {run_id}: noise={noise} sleep={sleep_min}-{sleep_max} jitter={jitter} warmup={warmup}s")
 
-    reset_range(noise)
+    if reset:
+        reset_range(noise)
+    else:  # demo: the range is already up and clean (its own noise level is kept)
+        log("no reset: using the running range")
     memory = MemorySampler().start()
     clear_caldera_agents()
     api("PATCH", "/config/agents", {"sleep_min": sleep_min, "sleep_max": sleep_max, "untrusted_timer": 90, "watchdog": 0})
@@ -386,7 +390,7 @@ def run_one(scenario: str, seed: int, root: Path, timeout_s: int) -> Path:
     meta = RunMeta(
         run_id=run_id, scenario=scenario, adversary_id=adversary_id, started_at=t0, ended_at=t1,
         settings={"seed": seed, "noise": noise, "agent_sleep": [sleep_min, sleep_max], "jitter": jitter,
-                  "warmup_s": warmup, "settle_s": settle, "operation_id": op["id"], "fact_source": source_id, "peak_memory_mb": peak_memory},
+                  "warmup_s": warmup, "settle_s": settle, "reset": reset, "operation_id": op["id"], "fact_source": source_id, "peak_memory_mb": peak_memory},
         tool_versions={"caldera": "5.3.0", "wazuh": "4.14.10", "soc_copilot": git_sha()},
         hosts=HOSTS,
     )
@@ -403,13 +407,17 @@ def main() -> int:
     p.add_argument("--repeat", type=int, default=1)
     p.add_argument("--out", type=Path, default=REPO / "runs")
     p.add_argument("--timeout", type=int, default=900)
+    p.add_argument("--no-reset", action="store_true",
+                   help="demo: do not re-create the range hosts (they must be clean already)")
+    p.add_argument("--warmup", type=int, default=None, help="benign warm-up seconds (default: random 45-120)")
     args = p.parse_args()
     scenarios = list(SCENARIOS) if args.scenario == "all" else [args.scenario]
     base = args.seed if args.seed is not None else int(time.time()) % 10000
     args.out.mkdir(parents=True, exist_ok=True)
     for r in range(args.repeat):
         for i, sc in enumerate(scenarios):
-            run_one(sc, base + r * 100 + i, args.out, args.timeout)
+            run_one(sc, base + r * 100 + i, args.out, args.timeout, reset=not args.no_reset,
+                    warmup_s=args.warmup)
     return 0
 
 
