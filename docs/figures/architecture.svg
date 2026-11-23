@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 560" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="13">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#334155"/>
+    </marker>
+    <style>
+      .vm { fill:#f8fafc; stroke:#334155; stroke-width:1.5; }
+      .range { fill:#fff7ed; stroke:#c2410c; stroke-dasharray:6 4; stroke-width:1.4; }
+      .tool { fill:#f1f5f9; stroke:#64748b; stroke-width:1.2; }
+      .built { fill:#eff6ff; stroke:#1d4ed8; stroke-width:1.4; }
+      .human { fill:#fefce8; stroke:#a16207; stroke-width:1.4; }
+      .ext { fill:#f5f3ff; stroke:#6d28d9; stroke-width:1.2; }
+      .t { font-weight:600; fill:#0f172a; }
+      .s { fill:#475569; font-size:11.5px; }
+      .k { fill:#64748b; font-size:11px; font-weight:600; letter-spacing:.06em; }
+      .line { stroke:#334155; stroke-width:1.4; fill:none; marker-end:url(#a); }
+      .lbl { fill:#334155; font-size:11px; }
+    </style>
+  </defs>
+
+  <!-- VM -->
+  <rect class="vm" x="10" y="10" width="770" height="540" rx="10"/>
+  <text class="k" x="24" y="32">GOOGLE CLOUD VM · Ubuntu 24.04 · Docker · only SSH reachable from the internet</text>
+
+  <!-- Range -->
+  <rect class="range" x="26" y="48" width="250" height="252" rx="8"/>
+  <text class="k" x="38" y="68">CYBER RANGE · no internet</text>
+  <rect class="tool" x="40" y="80" width="105" height="48" rx="6"/><text class="t" x="50" y="100">web-01</text><text class="s" x="50" y="117">web, foothold</text>
+  <rect class="tool" x="157" y="80" width="105" height="48" rx="6"/><text class="t" x="167" y="100">db-01</text><text class="s" x="167" y="117">customer data</text>
+  <rect class="tool" x="40" y="140" width="105" height="48" rx="6"/><text class="t" x="50" y="160">ws-01</text><text class="s" x="50" y="177">alice's PC</text>
+  <rect class="tool" x="157" y="140" width="105" height="48" rx="6"/><text class="t" x="167" y="160">sink-01</text><text class="s" x="167" y="177">exfil sink</text>
+  <text class="s" x="40" y="208">each host: Wazuh agent, snoopy</text>
+  <text class="s" x="40" y="223">(command lines), benign activity</text>
+  <rect class="tool" x="40" y="238" width="150" height="50" rx="6"/><text class="t" x="50" y="258">MITRE Caldera 5.3</text><text class="s" x="50" y="275">stock abilities only</text>
+
+  <!-- Wazuh -->
+  <rect class="tool" x="300" y="80" width="150" height="70" rx="8"/>
+  <text class="t" x="312" y="104">Wazuh manager 4.14</text><text class="s" x="312" y="122">custom decoder + rules</text><text class="s" x="312" y="138">alerts.json (no indexer)</text>
+  <path class="line" d="M262 115 L298 115"/><text class="lbl" x="266" y="108">logs</text>
+
+  <!-- Copilot pipeline -->
+  <text class="k" x="460" y="182">SOC COPILOT · container · 127.0.0.1:8000</text>
+  <rect class="built" x="300" y="192" width="140" height="64" rx="8"/><text class="t" x="312" y="215">Layer 1 · triage</text><text class="s" x="312" y="232">logistic regression</text><text class="s" x="312" y="247">keeps / sets aside</text>
+  <rect class="built" x="460" y="192" width="140" height="64" rx="8"/><text class="t" x="472" y="215">Correlation</text><text class="s" x="472" y="232">explicit rules, no LLM</text><text class="s" x="472" y="247">incidents, attack graph</text>
+  <rect class="built" x="620" y="192" width="140" height="64" rx="8"/><text class="t" x="632" y="215">Layer 2 · reasoning</text><text class="s" x="632" y="232">Claude Haiku / Sonnet</text><text class="s" x="632" y="247">cites alerts, verified</text>
+  <path class="line" d="M375 150 L375 190"/><text class="lbl" x="381" y="172">alert stream</text>
+  <path class="line" d="M440 224 L458 224"/>
+  <path class="line" d="M600 224 L618 224"/>
+
+  <rect class="built" x="460" y="296" width="140" height="64" rx="8"/><text class="t" x="472" y="319">Dashboard</text><text class="s" x="472" y="336">live graph, alert stream,</text><text class="s" x="472" y="351">narrative, report</text>
+  <rect class="built" x="620" y="296" width="140" height="64" rx="8"/><text class="t" x="632" y="319">Approval gate</text><text class="s" x="632" y="336">allowlist, audit log</text><text class="s" x="632" y="351">only path to act</text>
+  <path class="line" d="M690 256 L690 294"/><text class="lbl" x="696" y="279">proposal</text>
+  <path class="line" d="M618 328 L602 328"/>
+  <path class="line" d="M530 256 L530 294"/><text class="lbl" x="536" y="279">events (SSE)</text>
+
+  <rect class="built" x="620" y="398" width="140" height="58" rx="8"/><text class="t" x="632" y="420">Containment</text><text class="s" x="632" y="437">network disconnect,</text><text class="s" x="632" y="451">reversible</text>
+  <path class="line" d="M690 360 L690 396"/><text class="lbl" x="696" y="384">approved</text>
+  <path class="line" d="M620 427 L235 427 L235 302"/><text class="lbl" x="300" y="421">isolate host (range only)</text>
+
+  <rect class="built" x="300" y="470" width="300" height="62" rx="8"/><text class="t" x="312" y="493">Scenario runner + recorder</text><text class="s" x="312" y="510">each run → dataset: alerts, ground truth,</text><text class="s" x="312" y="524">benign actions, metadata, peak memory</text>
+  <path class="line" d="M115 288 L115 500 L298 500"/><text class="lbl" x="121" y="490">ground truth</text>
+
+  <!-- Laptop -->
+  <rect class="human" x="800" y="48" width="190" height="200" rx="10"/>
+  <text class="k" x="812" y="68">STUDENT LAPTOP</text>
+  <text class="t" x="812" y="92">Analyst (browser)</text><text class="s" x="812" y="109">reviews evidence,</text><text class="s" x="812" y="124">approves or rejects</text>
+  <text class="t" x="812" y="152">Offline replay</text><text class="s" x="812" y="169">same dashboard, no lab,</text><text class="s" x="812" y="184">no internet (fallback)</text>
+  <text class="t" x="812" y="212">Evaluation harness</text><text class="s" x="812" y="228">soc-copilot eval</text>
+  <path class="line" d="M830 248 L830 378 L530 378 L530 362"/><text class="lbl" x="548" y="374">SSH tunnel</text>
+  <path class="line" d="M600 510 L930 510 L930 250"/><text class="lbl" x="700" y="504">runs copied over SSH</text>
+
+  <rect class="ext" x="800" y="400" width="108" height="64" rx="8"/><text class="t" x="810" y="422">Anthropic API</text><text class="s" x="810" y="439">Layer 2 only</text><text class="s" x="810" y="454">$30 spend cap</text>
+  <path class="line" d="M760 240 L798 418"/>
+</svg>
