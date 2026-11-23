@@ -50,6 +50,7 @@ compromise_level = 10   # a kept alert at this Wazuh level or above marks its ho
 min_events = 2
 quiet_s = 8
 max_interval_s = 45
+max_analyses = 20       # per incident: a long-running incident must not keep calling a paid model
 
 [llm]
 # Layer 2 model (R6.3, decisions D14/D15): Google Gemini on Vertex AI, paid from the Google

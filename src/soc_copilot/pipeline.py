@@ -19,7 +19,17 @@ seconds: once it has at least ``min_events`` events and has been quiet for ``qui
 (the burst of a step is over), but at the latest ``max_interval_s`` seconds after its first
 change that no analysis has seen yet (a long, steadily growing incident still gets fresh
 analyses). At most one analysis per incident runs at a time; changes made meanwhile wait for
-the next one. Isolation alone does not trigger a new analysis (no new evidence).
+the next one. Isolation alone does not trigger a new analysis (no new evidence). After
+``max_analyses`` analyses an incident is no longer re-analyzed automatically (one last
+analysis still happens when a finite input ends): an incident that keeps growing for hours
+must not keep calling a paid model (problem P6).
+
+Incident snapshots: every "incident" event carries the whole incident, so publishing one per
+kept alert would make the recording grow with the square of the incident size (P6: 57 GB in an
+18-hour rehearsal). A change to what the attack graph shows (status, hosts, edges, host
+states) is published at once; a growing incident otherwise at most once per
+max(1 s, events / SNAPSHOT_EVENTS_PER_SECOND s), always with its latest version, and always
+before an analysis of it is published.
 
 Two ways to run it, with the same policy and the same code:
 * live (``run``): alerts arrive from ``follow_alerts``; a 1-second tick closes idle incidents
@@ -58,6 +68,10 @@ from soc_copilot.server.state import DashboardState
 from soc_copilot.triage import RuleBaselineTriage
 
 log = logging.getLogger(__name__)
+
+#: Throttle for snapshots of a growing incident (module docstring): 100 events -> every second,
+#: 2,000 events -> every 20 seconds.
+SNAPSHOT_EVENTS_PER_SECOND = 100
 
 
 class Triager(Protocol):
@@ -126,6 +140,7 @@ class Pipeline:
         min_events: int = 2,
         quiet_s: float = 8.0,
         max_interval_s: float = 45.0,
+        max_analyses: int = 20,
         tick_s: float = 1.0,
     ) -> None:
         self.triage = triage
@@ -139,12 +154,16 @@ class Pipeline:
         self.min_events = min_events
         self.quiet = timedelta(seconds=quiet_s)
         self.max_interval = timedelta(seconds=max_interval_s)
+        self.max_analyses = max_analyses
         self.tick_s = tick_s
         self._lock = threading.RLock()  # guards the correlator and the schedule below
         self._submit_lock = threading.Lock()  # "already proposed?" + submit as one step
         self._pending: dict[str, _Pending] = {}  # incident id -> changes waiting for an analysis
         self._in_flight: set[str] = set()  # incidents being analyzed right now
         self._tasks: set[asyncio.Task] = set()  # live mode: running analysis tasks
+        self._analysis_count: dict[str, int] = {}  # incident id -> analyses started
+        self._published: dict[str, tuple[datetime, tuple]] = {}  # incident id -> (time, graph shape)
+        self._unpublished: dict[str, Incident] = {}  # latest snapshots held back by the throttle
         self._host_states = {host: state.value for host, state in correlator.host_states().items()}
         gate.listeners.append(self._on_gate_change)
 
@@ -163,12 +182,13 @@ class Pipeline:
         """Close incidents that have been idle too long (live mode calls this every second)."""
         with self._lock:
             self._incidents_changed(self.correlator.tick(self.clock()))
+            self.flush_incidents(self.clock())
 
     def _incidents_changed(self, incidents: list[Incident], reanalyze: bool = True) -> None:
         """Publish changed incidents, put open ones on the analysis schedule, publish host colours."""
         now = self.clock()
         for incident in incidents:
-            self.bus.publish("incident", incident)
+            self._publish_incident(incident, now)
             if incident.status != "open":
                 self._pending.pop(incident.id, None)  # closed or merged away: nothing left to explain
             elif reanalyze:
@@ -178,6 +198,38 @@ class Pipeline:
                 else:
                     pending.last, pending.events = now, len(incident.events)
         self._publish_host_states()
+
+    @staticmethod
+    def _shape(incident: Incident) -> tuple:
+        """What the attack graph shows; a change here is published at once."""
+        return (incident.status, tuple(incident.hosts), tuple((e.src, e.dst) for e in incident.edges),
+                tuple(sorted((host, state.value) for host, state in incident.host_states.items())))
+
+    @staticmethod
+    def _interval(incident: Incident) -> timedelta:
+        return timedelta(seconds=max(1.0, len(incident.events) / SNAPSHOT_EVENTS_PER_SECOND))
+
+    def _publish_incident(self, incident: Incident, now: datetime, force: bool = False) -> None:
+        """Publish a snapshot now, or hold it back until the throttle allows (module docstring)."""
+        last = self._published.get(incident.id)
+        shape = self._shape(incident)
+        if force or last is None or last[1] != shape or now - last[0] >= self._interval(incident):
+            self.bus.publish("incident", incident)
+            self._published[incident.id] = (now, shape)
+            self._unpublished.pop(incident.id, None)
+        else:
+            self._unpublished[incident.id] = incident
+
+    def flush_incidents(self, now: datetime | None = None, incident_id: str | None = None) -> None:
+        """Publish held-back snapshots whose interval has passed (``now=None``: all of them;
+        ``incident_id``: only that one)."""
+        with self._lock:
+            for held_id, incident in list(self._unpublished.items()):
+                if incident_id is not None and held_id != incident_id:
+                    continue
+                last = self._published.get(held_id)
+                if now is None or last is None or now - last[0] >= self._interval(incident):
+                    self._publish_incident(incident, now or self.clock(), force=True)
 
     def _publish_host_states(self) -> None:
         """A "host_state" event for every host whose colour changed (R7.1). The correlator knows
@@ -201,6 +253,8 @@ class Pipeline:
             for incident_id, pending in self._pending.items():
                 if incident_id in self._in_flight or pending.events < self.min_events:
                     continue
+                if now is not None and self._analysis_count.get(incident_id, 0) >= self.max_analyses:
+                    continue  # cap reached (P6); one last analysis still happens at the end of input
                 at = min(pending.last + self.quiet, pending.since + self.max_interval)
                 if now is None or at <= now:
                     due.append((at, incident_id))
@@ -221,6 +275,10 @@ class Pipeline:
             if incident is None:
                 return None
             self._in_flight.add(incident_id)
+            count = self._analysis_count[incident_id] = self._analysis_count.get(incident_id, 0) + 1
+            if count == self.max_analyses:
+                self.bus.publish("status", {"message": f"{incident_id}: analysis limit ({self.max_analyses}) "
+                                                       "reached; it is no longer re-analyzed automatically"})
             return incident, self.correlator.alerts_for(incident_id), self.clock()
 
     def _run_analysis(self, incident: Incident, alerts: list[Alert], now: datetime) -> IncidentAnalysis | None:
@@ -237,6 +295,7 @@ class Pipeline:
     def _publish_analysis(self, analysis: IncidentAnalysis) -> IncidentAnalysis:
         """Hand the proposal to the approval gate (never to an executor, R8.2), then publish the
         analysis, the LLM calls and the spend."""
+        self.flush_incidents(None, incident_id=analysis.incident_id)  # its incident first (throttle)
         if analysis.proposal is not None:
             with self._submit_lock:
                 # Do not ask the analyst the same question twice: an isolation of this host is
@@ -351,6 +410,7 @@ def process_run(
     min_events: int = 2,
     quiet_s: float = 8.0,
     max_interval_s: float = 45.0,
+    max_analyses: int = 20,
     overwrite: bool = False,
     out_dir: str | Path | None = None,
 ) -> ProcessResult:
@@ -399,7 +459,7 @@ def process_run(
     pipeline = Pipeline(
         triage, Correlator(hosts, gap_s=gap_s, close_after_s=close_after_s, compromise_level=compromise_level),
         reasoner, gate, bus, ledger=ledger, run=out, clock=clock,
-        min_events=min_events, quiet_s=quiet_s, max_interval_s=max_interval_s,
+        min_events=min_events, quiet_s=quiet_s, max_interval_s=max_interval_s, max_analyses=max_analyses,
     )
     bus.publish("status", {"message": f"Offline run {run.run_id}: triage {triage.version}, "
                                       f"reasoner {describe_reasoner(reasoner)}"})
@@ -420,7 +480,9 @@ def process_run(
             analyze_due(alert.ts)
             clock.advance(alert.ts)
             kept += pipeline.process_alert(alert).kept
+            pipeline.flush_incidents(alert.ts)
         analyze_due(None)  # the input ended: what is still waiting gets analyzed
+        pipeline.flush_incidents(None)  # and every incident's last version is recorded
     finally:
         recorder.close()
     return ProcessResult(run=run, pipeline=pipeline, alerts=len(alerts), kept=kept, analyses=analyses,

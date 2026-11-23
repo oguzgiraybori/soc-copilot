@@ -200,7 +200,8 @@ def cmd_process(args: argparse.Namespace, config: Config) -> int:
             run, reasoner, triage=triage, allowlist=config.range.allowlist, ledger=ledger,
             gap_s=correlation.gap_s, close_after_s=correlation.close_after_s,
             compromise_level=correlation.compromise_level, min_events=analysis.min_events,
-            quiet_s=analysis.quiet_s, max_interval_s=analysis.max_interval_s, overwrite=args.force,
+            quiet_s=analysis.quiet_s, max_interval_s=analysis.max_interval_s,
+            max_analyses=analysis.max_analyses, overwrite=args.force,
         )
     except FileExistsError as exc:
         print(exc, file=sys.stderr)
@@ -286,6 +287,7 @@ def _live_app(args: argparse.Namespace, config: Config):
                            compromise_level=corr.compromise_level),
         reasoner, gate, bus, ledger=ledger, run=run, min_events=config.analysis.min_events,
         quiet_s=config.analysis.quiet_s, max_interval_s=config.analysis.max_interval_s,
+        max_analyses=config.analysis.max_analyses,
     )
     app = create_app(bus, state, gate=gate, mode="live", title=config.server.title)
     bus.publish("spend", ledger.snapshot())

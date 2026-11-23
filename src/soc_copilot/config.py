@@ -56,6 +56,7 @@ class AnalysisConfig:
     min_events: int
     quiet_s: float
     max_interval_s: float
+    max_analyses: int  # per incident; then no automatic re-analysis (P6)
 
 
 @dataclass(frozen=True)
