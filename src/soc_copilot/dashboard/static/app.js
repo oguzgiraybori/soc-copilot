@@ -48,11 +48,13 @@ const SEVERITY = { clean: 0, suspicious: 1, compromised: 2 };
 const FALLBACK_UNTRUSTED = ['full_log', 'user', 'command', 'file_path', 'url', 'user_agent', 'extra'];
 
 // Fixed node positions (a compact 2x2 grid), so hosts never jump around on the projector.
+// Tight spacing on purpose: the graph is scaled to fit its panel, so less empty space between
+// the nodes means bigger nodes and text on a 1280x720 projector (R7.4).
 const POSITIONS = {
-  'web-01': { x: 150, y: 90 },
-  'db-01': { x: 520, y: 90 },
-  'ws-01': { x: 150, y: 330 },
-  'sink-01': { x: 520, y: 330 },
+  'web-01': { x: 150, y: 80 },
+  'db-01': { x: 520, y: 80 },
+  'ws-01': { x: 150, y: 245 },
+  'sink-01': { x: 520, y: 245 },
 };
 
 // Host-state colours: same values as style.css (colour-blind safe, plus text + border cues).
@@ -360,14 +362,14 @@ function graphStyle() {
       selector: 'node',
       style: {
         shape: 'round-rectangle',
-        width: 250,
-        height: 118,
+        width: 260,
+        height: 124,
         label: 'data(label)',
         'text-wrap': 'wrap',
-        'text-max-width': 240,
+        'text-max-width': 250,
         'text-valign': 'center',
         'text-halign': 'center',
-        'font-size': 22,
+        'font-size': 26,
         'font-weight': 'bold',
       },
     },
@@ -381,7 +383,7 @@ function graphStyle() {
         'target-arrow-shape': 'triangle',
         'arrow-scale': 1.6,
         label: 'data(label)',
-        'font-size': 18,
+        'font-size': 20,
         color: '#ffffff',
         'text-background-color': '#0b0f14',
         'text-background-opacity': 0.9,
@@ -420,10 +422,11 @@ function initGraph() {
     minZoom: 0.3,
     maxZoom: 1.4,
   });
-  window.addEventListener('resize', () => {
-    cy.resize();
-    cy.fit(undefined, 30);
-  });
+  // Re-fit whenever the panel changes size (window resize, legend or panels rendered later),
+  // so the whole 2x2 grid is always visible and as large as the panel allows.
+  const refit = () => { cy.resize(); cy.fit(undefined, 12); };
+  window.addEventListener('resize', refit);
+  if (window.ResizeObserver) new ResizeObserver(refit).observe($('graph'));
 }
 
 /** Movement edges of all incidents; the earliest first time wins for each host pair. */
@@ -467,10 +470,10 @@ function renderGraph() {
       const id = e.src + '->' + e.dst;
       let edge = cy.getElementById(id);
       if (edge.empty()) edge = cy.add({ group: 'edges', data: { id, source: e.src, target: e.dst } });
-      edge.data('label', 'first ' + fmtTime(e.first_ts));
+      edge.data('label', fmtTime(e.first_ts)); // the legend says "first seen"
     }
   });
-  cy.fit(undefined, 30);
+  cy.fit(undefined, 12);
 }
 
 // ------------------------------------------------------------------ top bar
