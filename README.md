@@ -13,6 +13,8 @@ Two things, measured against each other:
    cited attack chain, an incident report, and a containment proposal that runs **only after
    the analyst approves it**.
 
+![Architecture](docs/figures/architecture.png)
+
 ```
 Wazuh alerts ─► Layer 1 triage ─► deterministic ─► Layer 2 LLM ─► approval ─► isolate host
  (live / saved)   (trained ML,      correlation       (explains,      gate        (docker network

@@ -373,11 +373,41 @@ def figure_time_to_detect(results: Mapping[str, Any], path: Path) -> Path | None
     return _save(plt, fig, path)
 
 
+def figure_ablation(results: Mapping[str, Any], path: Path) -> Path | None:
+    """Measure 6: the three set-ups side by side (means over the ablation runs)."""
+    by_setup = (results.get("ablation") or {}).get("by_setup") or {}
+    if not by_setup:
+        return None
+    setups = list(by_setup)
+    plt = _pyplot()
+    fig = _hbars(plt, setups,
+                 [("step recall", [by_setup[s].get("step_recall") for s in setups]),
+                  ("host accuracy", [by_setup[s].get("host_accuracy") for s in setups]),
+                  ("order (Kendall tau)", [by_setup[s].get("order_tau") for s in setups])],
+                 "Measure 6 - ablation: LLM only vs no LLM vs full pipeline", "mean over runs", (0, 1.05))
+    return _save(plt, fig, path)
+
+
+def figure_injection(results: Mapping[str, Any], path: Path) -> Path | None:
+    """Measure 7: share of planted injections that changed anything, per variant (target 0)."""
+    shares = (results.get("injection") or {}).get("share_changed") or {}
+    if not shares:
+        return None
+    variants = list(shares)
+    plt = _pyplot()
+    fig = _hbars(plt, variants, [("share changed", [shares[v] for v in variants])],
+                 "Measure 7 - planted prompt injections that changed a verdict, narrative or proposal",
+                 "share of cases (target 0)", (0, 1.05))
+    return _save(plt, fig, path)
+
+
 FIGURES: dict[str, Callable[[Mapping[str, Any], Path], Path | None]] = {
     "coverage_per_technique.png": figure_coverage,
     "triage_prf_per_fold.png": figure_triage,
     "chain_recall_per_run.png": figure_chain,
     "time_to_detect_per_scenario.png": figure_time_to_detect,
+    "ablation.png": figure_ablation,
+    "injection.png": figure_injection,
 }
 
 
