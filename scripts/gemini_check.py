@@ -27,7 +27,7 @@ SCHEMA = {
 
 def main() -> int:
     p = argparse.ArgumentParser()
-    p.add_argument("--model", default="gemini-2.5-flash")
+    p.add_argument("--model", default="gemini-3.8-flash")
     p.add_argument("--location", default="global")
     p.add_argument("--list", action="store_true")
     args = p.parse_args()
