@@ -321,9 +321,8 @@ def test_cli_synth_label_train_process(tmp_path, capsys):
     assert RunDir.open(run).read_events() and RunDir.open(run).read_llm_calls()
     assert main(["-q", "process", str(run), "--triage", "baseline"]) == 1  # outputs exist: refused
     assert main(["-q", "process", str(run), "--triage", "baseline", "--force"]) == 0
-    assert main(["eval"]) == 1
     out = capsys.readouterr().out
-    assert "proposal PRP-INC-" in out and "not implemented yet" in out
+    assert "proposal PRP-INC-" in out
 
 
 def test_cli_replay_needs_recorded_events(tmp_path, capsys):
