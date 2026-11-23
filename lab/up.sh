@@ -14,7 +14,8 @@ docker build -q -t soc/range-base:latest hosts/base
 
 echo "==> starting from a clean state"
 "${COMPOSE[@]}" --profile copilot down -v --remove-orphans >/dev/null 2>&1 || true
-mkdir -p ../runs ../models ../state
+# Create the mounted folders ourselves: a folder Docker creates for a bind mount is root-owned.
+mkdir -p ../runs ../models ../state ../secrets && chmod 700 ../secrets
 "${COMPOSE[@]}" --profile copilot up -d --build
 
 ./scripts/wait_ready.sh
