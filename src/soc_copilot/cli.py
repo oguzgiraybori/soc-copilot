@@ -148,6 +148,8 @@ def cmd_train(args: argparse.Namespace, config: Config) -> int:
     root = Path(args.runs) if args.runs else config.paths.runs_dir
     datasets = []
     for run in list_runs(root):
+        if run.meta.scenario == "live":  # a dashboard recording, not a dataset (no ground truth)
+            continue
         labels = run.read_labels()
         if labels:
             datasets.append((run.meta.scenario, run.read_alerts(), labels))

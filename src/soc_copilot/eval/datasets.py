@@ -98,10 +98,17 @@ def load_run(path: str | Path | RunDir, relabel: bool = False) -> LoadedRun:
                      labels_source=source)
 
 
+def is_dataset(run: RunDir) -> bool:
+    """True for an attack run with ground truth. Live sessions (runs/live-*, scenario "live")
+    are recordings of the dashboard, not datasets: without ground truth every alert would be
+    labelled benign and distort training and evaluation."""
+    return run.meta.scenario != "live" and bool(run.read_ground_truth())
+
+
 def load_runs(root: str | Path, relabel: bool = False) -> list[LoadedRun]:
-    """Every saved run under ``root``, oldest first (``runs.list_runs`` order). Folders without
-    meta.json (``_discarded/``, recordings) are skipped."""
-    return [load_run(run, relabel=relabel) for run in list_runs(root)]
+    """Every saved attack run under ``root``, oldest first (``runs.list_runs`` order). Folders
+    without meta.json (``_discarded/``) and live sessions without ground truth are skipped."""
+    return [load_run(run, relabel=relabel) for run in list_runs(root) if is_dataset(run)]
 
 
 def is_cleanup(step: GroundTruthStep) -> bool:
