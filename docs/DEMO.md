@@ -42,14 +42,18 @@ second tab (user `red`, password in `lab/secrets/lab.env`).
 | 9 | Headline numbers | `results/claude-haiku-5-5/tables/` (coverage, triage P/R/F1, chain reconstruction, time to detect, ablation, injection by outcome) and `results/model-comparison/model_comparison.md` (Haiku vs Sonnet). |
 
 Afterwards:
-- **Reconnect** web-01 and db-01 in the dashboard (reversible containment, audit log entries). The scenario ends by itself when its operation closes (at the latest after `--timeout`, 15 min); its last step stops every Caldera agent from the host side. If a run was aborted, stop leftover agents with `ssh soc@<vm> '~/soc-copilot/lab/scripts/kill_agents.sh'` (no alert reaches the Copilot): an agent left on web-01 makes the next foothold fail (P11).
+- **Reconnect** web-01 and db-01 in the dashboard (reversible containment, audit log entries). web-01's card
+  belongs to the incident that merged into the open one: the notice "web-01 is isolated (INC-…); Reconnect
+  is there" → **Show** leads to it. The scenario ends by itself when its operation closes (at the latest after `--timeout`, 15 min); its last step stops every Caldera agent from the host side. If a run was aborted, stop leftover agents with `ssh soc@<vm> '~/soc-copilot/lab/scripts/kill_agents.sh'` (no alert reaches the Copilot): an agent left on web-01 makes the next foothold fail (P11).
 - Move the scenario's run folder out of the evaluation set: `mv ~/soc-copilot/runs/<run> ~/soc-copilot/runs/_demo/` (a demo run with containment is not a batch run). The Copilot's recording `runs/live-<time>/` is the offline fallback.
 
 ## Fallback: offline replay (no VM, no internet)
 
 ```sh
-soc-copilot serve --mode replay --run runs/<demo run> --speed 3
+soc-copilot serve --mode replay --run runs/live-20261125T185354Z --speed 3 --max-gap 5
 ```
 
-Same dashboard; Play / Pause / speed buttons; Approve / Reject are made live against a simulated
-executor. Use a run that was recorded with the live Copilot (it carries the LLM's narrative).
+Same dashboard; Play / Pause / speed buttons; Approve / Reject / Reconnect are made live against a
+simulated executor. Use a recording of the live Copilot (it carries the LLM's narrative): the rehearsal
+of 25 Nov (`runs/live-20261125T185354Z`, copy it from the VM with scp) was checked end to end this way;
+`--max-gap 5` skips the quiet minutes after the attack.

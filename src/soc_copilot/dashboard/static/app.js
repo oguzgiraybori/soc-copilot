@@ -691,10 +691,15 @@ function renderProposals() {
   if (shown === proposalsShown) return;
   proposalsShown = shown;
   box.replaceChildren();
-  // Open questions in other incidents: offer to jump there.
+  // Open questions and isolated hosts in other incidents: offer to jump there. An incident that
+  // merged into another one closes, and its isolated host's Reconnect button would otherwise be
+  // out of sight (demo rehearsal, 25 Nov).
   for (const p of all) {
-    if (p.status !== 'pending' || p.incident_id === S.selected) continue;
-    const n = el('div', 'notice', `Waiting for you: isolate ${p.target}? (${p.incident_id}) `);
+    if (p.incident_id === S.selected || !['pending', 'executed'].includes(p.status)) continue;
+    const text = p.status === 'pending'
+      ? `Waiting for you: isolate ${p.target}? (${p.incident_id}) `
+      : `${p.target} is isolated (${p.incident_id}); Reconnect is there. `;
+    const n = el('div', 'notice', text);
     const show = el('button', 'btn small', 'Show');
     show.type = 'button';
     show.addEventListener('click', () => selectIncident(p.incident_id, true));
