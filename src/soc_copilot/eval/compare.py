@@ -37,7 +37,8 @@ MEAN_MEASURES: tuple[tuple[str, str, str], ...] = (
     ("report_rubric", "hosts_jaccard", "Report: hosts (Jaccard)"),
     ("report_rubric", "technique_precision", "Report: technique precision"),
     ("report_rubric", "technique_recall", "Report: technique recall"),
-    ("report_rubric", "order_tau", "Report: order (Kendall tau)"),
+    # Not the rubric's tag order tau: it ranks where a model attaches ATT&CK tags, so it says more
+    # about tagging style than about order (decisions log F9); the chain order above is the measure.
 )
 #: (key, label) of the cost totals in the summary table.
 COST_MEASURES: tuple[tuple[str, str], ...] = (

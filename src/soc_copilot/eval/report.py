@@ -93,9 +93,12 @@ TABLES: dict[str, TableSpec] = {
         lambda r: r.get("report_rubric", {}).get("rows"),
         [("run_id", "Run"), ("scenario", "Scenario"), ("entry_point_correct", "Entry point"),
          ("hosts_jaccard", "Hosts (Jaccard)"), ("technique_precision", "Technique P"),
-         ("technique_recall", "Technique R"), ("order_tau", "Order tau"), ("impact", "Impact"),
+         ("technique_recall", "Technique R"), ("order_tau", "Tag order tau"), ("impact", "Impact"),
          ("recommendations", "Recommendations")],
-        "Impact and recommendations are scored by hand against the reference report (n/a until then).",
+        "Tag order tau: Kendall tau-b between the reference steps and the first narrative step that tags "
+        "each (host, technique) pair. It depends on where the model attaches ATT&CK tags, so it is not a "
+        "measure of chronology (decisions log F9); the chain table's order tau is. Impact and "
+        "recommendations are scored by hand against the reference report (n/a until then).",
     ),
     "cost": (
         "Measure 8 - LLM cost and resources per held-out run",

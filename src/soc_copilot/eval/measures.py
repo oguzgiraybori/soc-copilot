@@ -369,8 +369,11 @@ def report_rubric(run: LoadedRun, analysis: IncidentAnalysis | None, reference: 
       technique_precision  share of the ATT&CK ids the analysis names that the reference has
       technique_recall     share of the reference's ids that the analysis names
                            (an id matches itself and its parent / sub-techniques)
-      order_tau            Kendall tau-b between the reference step order and the order in which
-                           the narrative first names each (host, technique) pair
+      order_tau            "tag order": Kendall tau-b between the reference step order and the order
+                           in which the narrative first tags each (host, technique) pair. It moves
+                           with where a model attaches ATT&CK tags (several per step, a lateral
+                           movement tagged on its target), not only with the chronology, so it is
+                           not used to compare models (decisions log F9)
     ``impact`` and ``recommendations`` are scored by a human against the reference report's last
     two sections, so they are always None here. A missing analysis scores 0 / False.
     """
