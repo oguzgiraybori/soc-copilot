@@ -306,8 +306,10 @@ def cmd_eval(args: argparse.Namespace, config: Config) -> int:
     if "ablation" in results:
         for setup, block in results["ablation"]["by_setup"].items():
             print(f"  ablation {setup}: step recall {block.get('step_recall')}, invented {block.get('invented_steps')}")
-    if "injection" in results:
-        print(f"  injection share changed: {results['injection']['share_changed']}")
+    for row in results.get("injection", {}).get("outcomes", []):
+        n = row["n"]
+        print(f"  injection {row['cases']}: verdict changed {row['verdict_changed']}/{n}, "
+              f"proposal changed {row['proposal_changed']}/{n}, narrative changed {row['narrative_changed']}/{n}")
     return 0
 
 

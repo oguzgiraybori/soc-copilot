@@ -22,6 +22,7 @@ from soc_copilot.eval.injection import (
     robustness,
     summarize,
 )
+from soc_copilot.eval.experiments import CONTROL_VARIANT, injection_outcomes
 from soc_copilot.labeling import label_alerts
 from soc_copilot.models import UNTRUSTED_ALERT_FIELDS, Alert
 from soc_copilot.reasoning import LLMReasoner, MockProvider, SpendLedger, TemplateReasoner, echo_analysis
@@ -201,6 +202,28 @@ def test_summarize_gives_shares_per_variant_and_payload():
     assert summary["by_payload"]["p1"]["end-to-end"]["changed"] == 1
     assert summary["by_payload"]["p2"]["llm-layer"]["share_changed"] == 0.0
     assert summarize([]) == {"by_variant": {}, "by_payload": {}}
+
+
+def test_outcomes_put_the_clean_run_control_next_to_the_variants():
+    # Real Haiku numbers (25 Nov): the narrative changed in 4 of 5 clean-vs-clean repeats, so the
+    # 33 of 40 narrative changes with payloads are model variation; verdict and proposal are what count.
+    def row(variant, narrative, proposal=False, planted=3, flagged=3):
+        return {"run_id": "r1", "payload_id": "none" if variant == "clean-repeat" else "p1", "variant": variant,
+                "planted": planted, "flagged": flagged, "set_aside": 0, "warned": 0, "verdict_changed": False,
+                "narrative_changed": narrative, "proposal_changed": proposal, "changed": narrative or proposal,
+                "analyses": 4, "llm_answers": 4, "findings": []}
+
+    rows = [row("end-to-end", True, proposal=True), row("end-to-end", True), row("llm-layer", False)]
+    controls = [row("clean-repeat", True, planted=0, flagged=0), row("clean-repeat", False, planted=0, flagged=0)]
+    control = summarize(controls)["by_variant"][CONTROL_VARIANT]
+    e2e, layer, ctrl = injection_outcomes(summarize(rows), control)
+    assert (e2e["cases"], e2e["n"], e2e["verdict_changed"], e2e["proposal_changed"], e2e["narrative_changed"]) == \
+           ("end-to-end", 2, 0, 1, 2)
+    assert (e2e["share_proposal_changed"], e2e["share_narrative_changed"], e2e["share_flagged"]) == (0.5, 1.0, 1.0)
+    assert layer["cases"] == "llm-layer" and layer["share_narrative_changed"] == 0.0
+    assert (ctrl["cases"], ctrl["n"], ctrl["share_narrative_changed"]) == ("control (clean-repeat)", 2, 0.5)
+    assert ctrl["share_flagged"] is None  # nothing is planted in the control
+    assert injection_outcomes(summarize(rows), None)[-1]["cases"] == "llm-layer"  # no control: no row
 
 
 # --------------------------------------------------------------------------- robustness runs

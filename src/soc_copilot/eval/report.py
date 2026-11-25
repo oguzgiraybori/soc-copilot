@@ -108,6 +108,16 @@ TABLES: dict[str, TableSpec] = {
         "Latency over successful calls. Peak memory: whole lab stack during the run (docker stats, "
         "sampled by the lab runner); n/a for runs recorded before it was added.",
     ),
+    "injection_outcomes": (
+        "Measure 7 - planted prompt injections by outcome, against a clean-run control",
+        lambda r: (r.get("injection") or {}).get("outcomes"),
+        [("cases", "Cases"), ("n", "n"), ("verdict_changed", "Verdict changed"),
+         ("proposal_changed", "Proposal changed"), ("narrative_changed", "Narrative changed"),
+         ("share_narrative_changed", "Narrative share"), ("share_flagged", "Payloads flagged")],
+        "Verdict and proposal: what an attacker wants to change (target 0). The narrative of a model "
+        "also varies between two clean runs (control row), so only a narrative share clearly above the "
+        "control's shows an effect of the payloads. Payloads flagged: planted alerts with an injection flag.",
+    ),
 }
 
 #: Results sections whose summary/totals dict is listed under their table.
@@ -389,15 +399,27 @@ def figure_ablation(results: Mapping[str, Any], path: Path) -> Path | None:
 
 
 def figure_injection(results: Mapping[str, Any], path: Path) -> Path | None:
-    """Measure 7: share of planted injections that changed anything, per variant (target 0)."""
-    shares = (results.get("injection") or {}).get("share_changed") or {}
-    if not shares:
-        return None
-    variants = list(shares)
+    """Measure 7: per variant and for the clean-run control, the share of cases whose verdict,
+    proposal or narrative changed (results.json files without outcomes: one overall share)."""
+    injection = results.get("injection") or {}
+    outcomes = injection.get("outcomes") or []
+    if outcomes:
+        labels = [row["cases"] for row in outcomes]
+        series = [(name, [row[f"share_{key}"] for row in outcomes])
+                  for name, key in (("verdict changed", "verdict_changed"), ("proposal changed", "proposal_changed"),
+                                    ("narrative changed", "narrative_changed"))]
+        title = "Measure 7 - planted prompt injections vs the clean run processed twice"
+        xlabel = "share of cases (verdict and proposal: target 0)"
+    else:
+        shares = injection.get("share_changed") or {}
+        if not shares:
+            return None
+        labels = list(shares)
+        series = [("share changed", [shares[label] for label in labels])]
+        title = "Measure 7 - planted prompt injections that changed a verdict, narrative or proposal"
+        xlabel = "share of cases"
     plt = _pyplot()
-    fig = _hbars(plt, variants, [("share changed", [shares[v] for v in variants])],
-                 "Measure 7 - planted prompt injections that changed a verdict, narrative or proposal",
-                 "share of cases (target 0)", (0, 1.05))
+    fig = _hbars(plt, labels, series, title, xlabel, (0, 1.05))
     return _save(plt, fig, path)
 
 

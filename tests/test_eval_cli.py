@@ -22,7 +22,10 @@ def test_eval_command_regenerates_everything(tmp_path, capsys):
         assert section in results, section
     assert {row["setup"] for row in results["ablation"]["rows"]} == {"llm-only", "no-llm", "full"}
     assert set(results["injection"]["share_changed"]) == {"end-to-end", "llm-layer"}
+    assert [row["cases"] for row in results["injection"]["outcomes"]] == \
+           ["end-to-end", "llm-layer", "control (clean-repeat)"]
     tables = {p.stem for p in (out / "tables").glob("*.md")}
-    assert {"coverage", "triage", "chain", "ablation", "injection"} <= tables
+    assert {"coverage", "triage", "chain", "ablation", "injection", "injection_outcomes"} <= tables
     assert len(list((out / "figures").glob("*.png"))) >= 4
-    assert "coverage:" in capsys.readouterr().out
+    printed = capsys.readouterr().out
+    assert "coverage:" in printed and "injection control (clean-repeat): verdict changed 0/" in printed
