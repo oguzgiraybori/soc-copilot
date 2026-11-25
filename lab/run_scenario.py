@@ -266,9 +266,21 @@ def collect_benign(t0: datetime, t1: datetime) -> list[BenignAction]:
     return sorted(out, key=lambda b: b.ts)
 
 
-def stop_agents() -> None:
-    for h in ("web-01", "db-01", "ws-01"):
-        sh("docker", "exec", CONTAINER.format(h), "bash", "-c", "pkill -f sandcat; pkill -f .sysupd; true", check=False)
+def stop_agents(strict: bool = False) -> str:
+    """Stop every Caldera agent on the range hosts from the host side (lab/scripts/kill_agents.sh):
+    no command runs inside a range host, so no alert reaches the run or a live Copilot. The old
+    `docker exec ... pkill -f sandcat; pkill -f .sysupd` killed its own shell first (its command
+    line contains "sandcat"), so the foothold agent survived; a --no-reset run after a demo then
+    could not place its foothold (P11). ``strict``: raise if an agent survives (before a run;
+    after a run a warning is enough, the run's data must still be saved)."""
+    res = subprocess.run([str(LAB / "scripts" / "kill_agents.sh")], capture_output=True, text=True)
+    out = res.stdout.strip()
+    if res.returncode != 0:
+        message = f"Caldera agents still running on the range hosts:\n{out}\n{res.stderr.strip()}"
+        if strict:
+            raise RuntimeError(message)
+        log(f"WARNING: {message}")
+    return out
 
 
 class MemorySampler:
@@ -367,8 +379,12 @@ def run_one(scenario: str, seed: int, root: Path, timeout_s: int, *, reset: bool
 
     if reset:
         reset_range(noise)
-    else:  # demo: the range is already up and clean (its own noise level is kept)
+    else:  # demo: the range is already up (its own noise level is kept)
         log("no reset: using the running range")
+        # An agent left over from an earlier demo (web-01 isolated, so Caldera's cleanup missed
+        # it) would block the foothold; stopped from the host side, so no alert shows (P11).
+        for line in stop_agents(strict=True).splitlines():
+            log(line.strip())
     memory = MemorySampler().start()
     clear_caldera_agents()
     api("PATCH", "/config/agents", {"sleep_min": sleep_min, "sleep_max": sleep_max, "untrusted_timer": 90, "watchdog": 0})
@@ -408,7 +424,7 @@ def main() -> int:
     p.add_argument("--out", type=Path, default=REPO / "runs")
     p.add_argument("--timeout", type=int, default=900)
     p.add_argument("--no-reset", action="store_true",
-                   help="demo: do not re-create the range hosts (they must be clean already)")
+                   help="demo: do not re-create the range hosts (leftover Caldera agents are stopped first)")
     p.add_argument("--warmup", type=int, default=None, help="benign warm-up seconds (default: random 45-120)")
     args = p.parse_args()
     scenarios = list(SCENARIOS) if args.scenario == "all" else [args.scenario]
