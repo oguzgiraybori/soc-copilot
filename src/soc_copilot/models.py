@@ -173,7 +173,7 @@ class Incident(BaseModel):
     opened_at: datetime
     updated_at: datetime
     hosts: list[str]  # in order of first appearance
-    entry_host: str  # host of the earliest event
+    entry_host: str  # host of the first serious alert (level >= 7), else of the earliest event (D20)
     events: list[IncidentEvent]  # ordered by time
     edges: list[MovementEdge] = Field(default_factory=list)
     host_states: dict[str, HostState] = Field(default_factory=dict)

@@ -160,9 +160,11 @@ class TemplateReasoner:
                   f"({', '.join(incident.hosts)}) into incident {incident.id}, from {_ts(first.ts)} to "
                   f"{_ts(last.ts)}. Correlation rules: {', '.join(rule_names(incident.rule_trace)) or 'none'}."),
             alert_ids=list(dict.fromkeys([first.alert_id, last.alert_id])), verified=True)
-        entry = Claim(text=f"The earliest event was on {first.host} at {_ts(first.ts)}: {first.description}.",
-                      alert_ids=[first.alert_id], technique_ids=list(first.mitre_ids), host=first.host,
-                      verified=True)
+        entry_event = next((e for e in events if e.host == incident.entry_host and e.rule_level >= 7), first)
+        entry = Claim(text=(f"The first serious alert was on {entry_event.host} at {_ts(entry_event.ts)}: "
+                            f"{entry_event.description}."),
+                      alert_ids=[entry_event.alert_id], technique_ids=list(entry_event.mitre_ids),
+                      host=entry_event.host, verified=True)
         host_claims = []
         for host in incident.hosts:
             top = sorted((e for e in events if e.host == host), key=lambda e: -e.rule_level)

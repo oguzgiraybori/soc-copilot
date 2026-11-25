@@ -128,7 +128,7 @@ def test_user_prompt_carries_the_incident_structure(case):
     assert alias_map == {f"A{i}": a.id for i, a in enumerate(alerts, start=1)}  # event order
     assert "That it IS a security incident is fixed" in user
     assert "INCIDENT INC-0001 (version 2, open)" in user
-    assert "Entry host (earliest event): web-01" in user
+    assert "Entry host (first host with an alert of level >= 7): web-01" in user
     assert "Host states: web-01=compromised, db-01=compromised" in user
     assert "Correlation rules that fired: same-host-window, lateral-src-ip" in user
     assert ('A1  2026-11-22T10:00:10Z  web-01  rule 100100 (level 10)  mitre T1059.004  '

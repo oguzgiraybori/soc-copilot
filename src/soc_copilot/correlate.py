@@ -56,6 +56,10 @@ MERGE = "merge"
 IDLE_CLOSE = "idle-close"
 
 COMMAND_LEVEL = 7  # a command-execution alert at this level or above marks its host compromised
+#: The entry point is the first host with an alert at this level or above, not simply the first
+#: alert: a routine low-level alert that triage kept by mistake (a crontab -l, an admin's SSH
+#: login) must not make a benign host look like the attacker's way in (decision D20).
+ENTRY_LEVEL = 7
 MIN_COMMAND_LEN = 12  # shorter command lines ("id", "uname -a") are too common to link hosts
 MIN_COMMAND_LINK_LEVEL = 6  # below this, commands are routine (monitoring ps/netstat) and link nothing
 TEMP_DIRS = ("/tmp/", "/var/tmp/", "/dev/shm/")  # world-writable dirs where attackers stage files
@@ -445,7 +449,8 @@ class Correlator:
         """Recompute the derived fields after a change (cheap: a few hosts, edges, techniques)."""
         inc, stats = live.inc, live.host_stats
         inc.hosts = sorted(stats, key=lambda host: stats[host].first)  # first-seen (time) order
-        inc.entry_host = inc.events[0].host  # host of the earliest event
+        serious = next((event for event in inc.events if event.rule_level >= ENTRY_LEVEL), None)
+        inc.entry_host = (serious or inc.events[0]).host  # first serious alert, else the earliest event
         inc.techniques = sorted(live.tech_first, key=live.tech_first.__getitem__)
         inc.edges.sort(key=lambda e: (e.first_ts, e.src, e.dst, e.rule))
         inc.host_states = {host: self._host_state(live, host) for host in inc.hosts}

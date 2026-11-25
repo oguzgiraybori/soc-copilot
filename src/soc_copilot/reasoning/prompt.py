@@ -275,7 +275,7 @@ def build_messages(
         f"INCIDENT {incident.id} (version {incident.version}, {incident.status})",
         f"Opened {_ts(incident.opened_at)}, last update {_ts(incident.updated_at)}",
         f"Hosts (order of first appearance): {', '.join(incident.hosts)}",
-        f"Entry host (earliest event): {incident.entry_host}",
+        f"Entry host (first host with an alert of level >= 7): {incident.entry_host}",
         f"Host states: {states or 'none'}",
         f"Correlation rules that fired: {', '.join(rule_names(incident.rule_trace)) or 'none'}",
         "Correlation trace (alert ids shown as aliases; same-host-window joins not listed):",

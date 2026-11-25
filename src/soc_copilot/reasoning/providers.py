@@ -267,7 +267,7 @@ class MockProvider:
 
 #: A timeline line of prompt.build_messages: "A3  2026-11-22T10:00:30Z  web-01  rule 5715 (level 3)  mitre T1078  ..."
 _EVENT_LINE = re.compile(r"^(A\d+)  \S+  (\S+)  rule (\S+) \(level (\d+)\)  mitre (\S+)  ")
-_ENTRY_HOST = re.compile(r"^Entry host \(earliest event\): (\S+)", re.MULTILINE)
+_ENTRY_HOST = re.compile(r"^Entry host \([^)]*\): (\S+)", re.MULTILINE)  # any wording in the brackets
 
 
 def echo_analysis(system: str, user: str, schema: dict, purpose: str) -> dict:
