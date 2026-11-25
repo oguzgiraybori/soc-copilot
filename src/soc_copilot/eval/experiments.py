@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from soc_copilot.eval.ablation import SETUPS, ablation_rows, run_ablation
-from soc_copilot.eval.datasets import LoadedRun, scenarios
+from soc_copilot.eval.datasets import LoadedRun, pick_runs
 from soc_copilot.eval.harness import fold_triage
 from soc_copilot.eval.injection import robustness, summarize
 from soc_copilot.eval.measures import chain_reconstruction, mean, time_to_detect
@@ -31,15 +31,6 @@ log = logging.getLogger(__name__)
 #: Columns of measures 3-4 averaged per set-up in the ablation summary.
 ABLATION_MEANS = ("step_recall", "detectable_recall", "host_accuracy", "order_tau", "invented_steps",
                   "to_incident_s", "to_proposal_s")
-
-
-def pick_runs(runs: Sequence[LoadedRun], runs_per_scenario: int | None) -> list[LoadedRun]:
-    """The first ``runs_per_scenario`` runs of every scenario (all of them if None)."""
-    picked: list[LoadedRun] = []
-    for scenario in scenarios(runs):
-        of_scenario = [run for run in runs if run.scenario == scenario]
-        picked += of_scenario if runs_per_scenario is None else of_scenario[:runs_per_scenario]
-    return picked
 
 
 def ablation_experiment(runs: Sequence[LoadedRun], out_dir: str | Path, *, provider: LLMProvider | None,

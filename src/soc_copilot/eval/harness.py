@@ -44,6 +44,7 @@ from soc_copilot.eval.datasets import (
     expected_steps,
     label_counts,
     load_runs,
+    pick_runs,
     scenarios,
     triage_dataset,
 )
@@ -328,6 +329,7 @@ def evaluate(
     process_options: Mapping[str, Any] | None = None,
     relabel: bool = False,
     write: bool = True,
+    runs_per_scenario: int | None = None,
 ) -> dict[str, Any]:
     """Measures 1-5 and 8 over every saved run under ``runs_root``; returns the results dict.
 
@@ -337,6 +339,9 @@ def evaluate(
     (and the recordings file). ``triage_kind``: the Layer 1 model trained per fold ("logreg",
     "rf", or "baseline" for the rule baseline); ``triage_kinds``: the kinds compared in measure 2.
     ``write``: also write results.json, the tables and the figures into ``out_dir``.
+    ``runs_per_scenario``: measures 3-5 and 8 only on the first N runs of every scenario (all if
+    None), e.g. to compare an expensive model on a few runs; every fold still trains on all the
+    runs of the other scenarios, so the picked runs get the same triage as in a full evaluation.
     """
     runs_root, out_dir = Path(runs_root), Path(out_dir)
     runs = load_runs(runs_root, relabel=relabel)
@@ -351,12 +356,13 @@ def evaluate(
     rows: dict[str, list[dict[str, Any]]] = {"chain": [], "time_to_detect": [], "report_rubric": [], "cost": []}
     all_calls: list[LLMCall] = []
     incidents_analysed = 0
+    picked = {run.run_id for run in pick_runs(runs, runs_per_scenario)}
     for held_out in scenarios(runs):
         # Layer 1 for this fold never saw the held-out scenario (R4.3).
         triage, train_runs = fold_triage(runs, held_out, triage_kind)
         folds.append({"held_out": held_out, "triage": triage.version, "threshold": triage.threshold,
                       "train_runs": train_runs})
-        for run in (run for run in runs if run.scenario == held_out):
+        for run in (run for run in runs if run.scenario == held_out and run.run_id in picked):
             work_dir = out_dir / "work" / "full" / run.run_id
             processed = process_held_out(run, layer2.reasoner(run.hosts), triage, work_dir,
                                          ledger=layer2.ledger, options=process_options)
@@ -379,6 +385,7 @@ def evaluate(
             "triage_kind": triage_kind,
             "runs_root": runs_root.as_posix(),
             "runs": len(runs),
+            "runs_per_scenario": runs_per_scenario,  # measures 3-5 and 8 (None = every run)
             "scenarios": scenarios(runs),
             "folds": folds,
             "reference_dir": reference_dir.as_posix(),

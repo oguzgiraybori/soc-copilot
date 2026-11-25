@@ -274,7 +274,7 @@ def cmd_eval(args: argparse.Namespace, config: Config) -> int:
                        "max_analyses": ana.max_analyses}
 
     results = evaluate(runs_root, out_dir, kind, args.model, args.triage_kind, provider=provider, ledger=ledger,
-                       process_options=process_options, write=False)
+                       process_options=process_options, write=False, runs_per_scenario=args.main_runs_per_scenario)
     runs = load_runs(runs_root)
     layer2 = Layer2(kind, args.model, provider=provider, ledger=ledger,
                     recordings_dir=out_dir / "llm_recordings")
@@ -290,7 +290,9 @@ def cmd_eval(args: argparse.Namespace, config: Config) -> int:
     save_results(results, out_dir)
     written = write_report(results, out_dir)
 
-    print(f"evaluated {results['meta']['runs']} runs ({', '.join(results['meta']['scenarios'])}), "
+    main_runs = len(results["chain"]["rows"])
+    subset = "" if main_runs == results["meta"]["runs"] else f", measures 3-5 and 8 on {main_runs} of them"
+    print(f"evaluated {results['meta']['runs']} runs ({', '.join(results['meta']['scenarios'])}){subset}, "
           f"reasoner {kind}; {len(written)} tables/figures in {out_dir}")
     cov = results["coverage"]["totals"]
     print(f"  coverage: {cov['steps_detected']}/{cov['steps_executed']} executed steps detected, "
@@ -496,6 +498,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--injection", action="store_true", help="also measure 7 (planted prompt injections)")
     p.add_argument("--runs-per-scenario", type=int, default=1,
                    help="runs per scenario for --ablation/--injection (default 1)")
+    p.add_argument("--main-runs-per-scenario", type=int, default=None,
+                   help="measures 3-5 and 8 only on the first N runs of every scenario (default: all), e.g. "
+                        "to compare an expensive model on a few runs; triage folds still train on every run")
     p.set_defaults(func=cmd_eval)
     return parser
 

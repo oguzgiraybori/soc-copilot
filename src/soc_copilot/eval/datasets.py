@@ -24,7 +24,7 @@ Rules:
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -158,3 +158,12 @@ def label_counts(run: LoadedRun) -> dict[str, int]:
 def scenarios(runs: Iterable[LoadedRun]) -> list[str]:
     """The distinct scenario ids, sorted (the order of every per-scenario table and fold)."""
     return sorted({run.scenario for run in runs})
+
+
+def pick_runs(runs: Sequence[LoadedRun], runs_per_scenario: int | None) -> list[LoadedRun]:
+    """The first ``runs_per_scenario`` runs of every scenario (all of them if None)."""
+    picked: list[LoadedRun] = []
+    for scenario in scenarios(runs):
+        of_scenario = [run for run in runs if run.scenario == scenario]
+        picked += of_scenario if runs_per_scenario is None else of_scenario[:runs_per_scenario]
+    return picked

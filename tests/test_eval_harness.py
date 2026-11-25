@@ -149,6 +149,18 @@ def test_evaluate_holds_out_whole_scenarios(template_eval):
                          "syn-b-0003": "logreg-loso-syn-b"}
 
 
+def test_evaluate_on_a_few_runs_per_scenario_keeps_the_full_folds(runs_root, tmp_path):
+    """runs_per_scenario=1 (a cheap model comparison): measures 3-5 and 8 on the first run of
+    every scenario only, but each fold trains on the same runs as a full evaluation."""
+    results = evaluate(runs_root, tmp_path, runs_per_scenario=1, write=False)
+    assert [row["run_id"] for row in results["chain"]["rows"]] == ["syn-a-0001", "syn-b-0003"]
+    assert [row["run_id"] for row in results["cost"]["rows"]] == ["syn-a-0001", "syn-b-0003"]
+    folds = {fold["held_out"]: fold["train_runs"] for fold in results["meta"]["folds"]}
+    assert folds == {"syn-a": ["syn-b-0003"], "syn-b": ["syn-a-0001", "syn-a-0002"]}
+    assert results["meta"]["runs"] == 3 and results["meta"]["runs_per_scenario"] == 1
+    assert not (tmp_path / "work" / "full" / "syn-a-0002").exists()
+
+
 def test_evaluate_measures_every_held_out_run(template_eval, runs_root):
     out, results = template_eval
     for measure in ("chain", "time_to_detect", "report_rubric", "cost"):
