@@ -14,7 +14,7 @@ import pytest
 
 from soc_copilot.eval import evaluate, load_results, load_run, load_runs
 from soc_copilot.eval.datasets import expected_steps
-from soc_copilot.eval.harness import RESULTS_FILE, Layer2
+from soc_copilot.eval.harness import RESULTS_FILE, Layer2, read_recordings
 from soc_copilot.eval.reference import (
     IMPACT_PLACEHOLDER,
     RECOMMENDATIONS_PLACEHOLDER,
@@ -238,6 +238,47 @@ def test_a_real_model_evaluation_is_recorded_and_replayed_offline(runs_root, tmp
     for key in ("calls", "input_tokens", "output_tokens", "cost_usd"):
         assert replay["cost"]["totals"][key] == pytest.approx(live["cost"]["totals"][key])
     assert not (tmp_path / "replay" / RESULTS_FILE).exists()  # write=False
+
+
+def test_answers_to_repeated_prompts_replay_exactly_as_the_live_evaluation_got_them(runs_root, tmp_path):
+    """One recorder shared by two passes over the same runs (as the main pass and the injection
+    control are): a model that answers a repeated prompt differently gets both passes replayed
+    exactly, through one replayer shared the same way."""
+    model = "gemini-3.8-flash"
+    asked: dict[str, int] = {}
+
+    def varying(system, user, schema, purpose):  # the second answer to a prompt keeps one step only
+        output = echo_analysis(system, user, schema, purpose)
+        asked[user] = asked.get(user, 0) + 1
+        if asked[user] > 1:
+            output["narrative"] = output["narrative"][:1]
+        return output
+
+    keys = ("step_recall", "narrative_steps", "invented_steps", "recovered")
+
+    def chain(results):
+        return [{k: row[k] for k in keys} for row in results["chain"]["rows"]]
+
+    live = Layer2("gemini", model, provider=MockProvider(varying, model=model), recordings_dir=tmp_path / "rec")
+    first, second = (chain(evaluate(runs_root, tmp_path / name, "gemini", layer2=live, triage_kinds=("baseline",),
+                                    write=False)) for name in ("one", "two"))
+    assert first != second  # the stand-in model really answered differently the second time
+    assert live.save_recordings() == tmp_path / "rec" / f"{model}.json"
+
+    replay = Layer2("recorded", model, recordings_dir=tmp_path / "rec")
+    again = [chain(evaluate(runs_root, tmp_path / f"replay-{name}", "recorded", layer2=replay,
+                            triage_kinds=("baseline",), write=False)) for name in ("one", "two")]
+    assert again == [first, second]
+
+
+def test_recordings_of_format_1_are_still_read(tmp_path):
+    path = tmp_path / "old.json"
+    call = {"id": "llm-1", "ts": "2026-11-25T05:00:00Z", "provider": "anthropic", "model": "m",
+            "purpose": "incident_analysis", "cost_usd": 0.002}
+    path.write_text(json.dumps({"format": "soc-copilot-llm-recordings/1", "model": "m",
+                                "records": {"k1": {"output": {"a": 1}, "call": call}}}), encoding="utf-8")
+    answers, calls, model = read_recordings(path)
+    assert answers == {"k1": [{"a": 1}]} and calls["k1"][0].cost_usd == 0.002 and model == "m"
 
 
 def test_recorded_reasoner_needs_a_recordings_file(runs_root, tmp_path):

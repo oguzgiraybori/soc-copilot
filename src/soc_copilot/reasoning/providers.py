@@ -311,32 +311,52 @@ def prompt_key(system: str, user: str) -> str:
 
 
 class RecordedProvider:
-    """Replays outputs recorded earlier, keyed by ``prompt_key(system, user)`` (no API spend)."""
+    """Replays outputs recorded earlier, keyed by ``prompt_key(system, user)`` (no API spend).
+
+    ``records``: one output per prompt. ``sequences`` (optional): every output a prompt got, in
+    the order given; the n-th request for a prompt then gets the n-th output (the last one again
+    once they run out). A real model answers the same prompt differently each time (an evaluation
+    asks some prompts several times), so only the sequences replay its answers exactly as given.
+    """
 
     name = "recorded"
 
-    def __init__(self, records: dict[str, dict], model: str = "recorded"):
+    def __init__(self, records: dict[str, dict], model: str = "recorded",
+                 sequences: dict[str, list[dict]] | None = None):
         self.records = records
+        self.sequences = sequences or {}
+        self.served: dict[str, int] = {}  # prompt key -> outputs of its sequence handed out so far
         self.model = model
         self.max_tokens = 0
+
+    def next_index(self, key: str) -> int:
+        """Which output of the prompt's sequence the next request for it gets (0 = the first)."""
+        sequence = self.sequences.get(key)
+        return min(self.served.get(key, 0), len(sequence) - 1) if sequence else 0
 
     def complete(self, system: str, user: str, schema: dict, purpose: str) -> tuple[dict, LLMCall]:
         started = time.monotonic()
         key = prompt_key(system, user)
-        if key not in self.records:
+        if self.sequences.get(key):
+            output = self.sequences[key][self.next_index(key)]
+            self.served[key] = self.served.get(key, 0) + 1
+        elif key in self.records:
+            output = self.records[key]
+        else:
             return {}, _new_call(self.name, self.model, purpose, started, ok=False,
                                  error=f"no recorded output for this prompt (key {key})")
-        return copy.deepcopy(self.records[key]), _new_call(self.name, self.model, purpose, started,
-                                                           stop_reason="recorded")
+        return copy.deepcopy(output), _new_call(self.name, self.model, purpose, started, stop_reason="recorded")
 
 
 class RecordingProvider:
-    """Wraps a real provider and stores each successful output in ``records`` under
-    ``prompt_key()``, so the same incidents can be re-analysed later with RecordedProvider."""
+    """Wraps a real provider and keeps each successful output under ``prompt_key()``, so the same
+    incidents can be re-analysed later with RecordedProvider: ``records`` holds a prompt's latest
+    output, ``sequences`` all of its outputs in the order given."""
 
     def __init__(self, inner: LLMProvider, records: dict[str, dict] | None = None):
         self.inner = inner
         self.records: dict[str, dict] = records if records is not None else {}
+        self.sequences: dict[str, list[dict]] = {}
         self.name = inner.name
         self.model = inner.model
         self.max_tokens = inner.max_tokens
@@ -344,5 +364,7 @@ class RecordingProvider:
     def complete(self, system: str, user: str, schema: dict, purpose: str) -> tuple[dict, LLMCall]:
         output, call = self.inner.complete(system, user, schema, purpose)
         if call.ok:
-            self.records[prompt_key(system, user)] = copy.deepcopy(output)
+            key = prompt_key(system, user)
+            self.records[key] = copy.deepcopy(output)
+            self.sequences.setdefault(key, []).append(copy.deepcopy(output))
         return output, call

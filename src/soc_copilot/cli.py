@@ -273,11 +273,13 @@ def cmd_eval(args: argparse.Namespace, config: Config) -> int:
                        "quiet_s": ana.quiet_s, "max_interval_s": ana.max_interval_s,
                        "max_analyses": ana.max_analyses}
 
-    results = evaluate(runs_root, out_dir, kind, args.model, args.triage_kind, provider=provider, ledger=ledger,
-                       process_options=process_options, write=False, runs_per_scenario=args.main_runs_per_scenario)
-    runs = load_runs(runs_root)
+    # One Layer 2 for the main pass and the experiments: they ask some prompts again (the same
+    # clean runs), and one recorder/replayer keeps those answers in the order they were given.
     layer2 = Layer2(kind, args.model, provider=provider, ledger=ledger,
                     recordings_dir=out_dir / "llm_recordings")
+    results = evaluate(runs_root, out_dir, kind, args.model, args.triage_kind, layer2=layer2,
+                       process_options=process_options, write=False, runs_per_scenario=args.main_runs_per_scenario)
+    runs = load_runs(runs_root)
     if args.ablation:
         results["ablation"] = ablation_experiment(
             runs, out_dir, provider=layer2.provider, ledger=layer2.ledger, triage_kind=args.triage_kind,

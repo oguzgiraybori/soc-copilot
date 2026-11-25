@@ -589,3 +589,21 @@ def test_recorded_outputs_replay_without_the_model(case):
     # a different incident version is a different prompt: nothing recorded -> template fallback
     newer = replay.analyze(make_incident(alerts, version=3), alerts)
     assert newer.engine.startswith("template (llm failed: no recorded output for this prompt")
+
+
+def test_a_prompt_asked_twice_replays_both_answers_in_the_order_given(case):
+    # A real model answers the same prompt differently each time (an evaluation asks some prompts
+    # again); keeping only the last answer made replays of those prompts differ from the live run.
+    incident, alerts = case
+    short = {**good_output(), "narrative": good_output()["narrative"][:1]}
+    answers = iter([good_output(), short])
+    recording = RecordingProvider(MockProvider(lambda *request: next(answers)))
+    first, second = (LLMReasoner(recording, SpendLedger(None), ALLOWLIST).analyze(incident, alerts) for _ in "12")
+    assert [len(first.narrative), len(second.narrative)] == [3, 1]
+    [key] = recording.sequences
+    assert len(recording.sequences[key]) == 2 and recording.records[key] == short  # records: the latest
+
+    replay = RecordedProvider(recording.records, sequences=recording.sequences)
+    again = [LLMReasoner(replay, SpendLedger(None), ALLOWLIST).analyze(incident, alerts) for _ in "123"]
+    assert [len(analysis.narrative) for analysis in again] == [3, 1, 1]  # then the last answer again
+    assert [step.text for step in again[0].narrative] == [step.text for step in first.narrative]

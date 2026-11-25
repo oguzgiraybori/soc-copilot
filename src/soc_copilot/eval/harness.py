@@ -96,7 +96,9 @@ DEFAULT_MODELS = {
 #: The app-level cap (R6.4) when the caller passes no ledger. The CLI should pass the persistent
 #: ledger (config paths.spend_ledger), so the cap also counts every earlier call.
 DEFAULT_CAP_USD = 30.0
-RECORDINGS_FORMAT = "soc-copilot-llm-recordings/1"
+#: Format 2 keeps every answer of a prompt in order (format 1: one answer per prompt, still read).
+RECORDINGS_FORMAT = "soc-copilot-llm-recordings/2"
+_RECORDINGS_FORMAT_V1 = "soc-copilot-llm-recordings/1"
 _METERING = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cost_usd", "latency_s")
 TRIAGE_KINDS = ("logreg", "rf", "baseline")
 RESULTS_FILE = "results.json"
@@ -106,56 +108,75 @@ RESULTS_FILE = "results.json"
 
 
 class _Recorder(RecordingProvider):
-    """A real provider whose successful answers are kept (``records``) together with their
-    metering (``calls``), both under ``prompt_key``, for ``_Replayer``."""
+    """A real provider whose successful answers are kept (``sequences``: every answer of a
+    prompt, in order) together with their metering (``calls``, in the same order), for
+    ``_Replayer``."""
 
     def __init__(self, inner: LLMProvider) -> None:
         super().__init__(inner)
-        self.calls: dict[str, LLMCall] = {}
+        self.calls: dict[str, list[LLMCall]] = {}
 
     def complete(self, system: str, user: str, schema: dict, purpose: str) -> tuple[dict, LLMCall]:
         output, call = super().complete(system, user, schema, purpose)
         if call.ok:
-            self.calls[prompt_key(system, user)] = call
+            self.calls.setdefault(prompt_key(system, user), []).append(call)
         return output, call
 
 
 class _Replayer(RecordedProvider):
-    """RecordedProvider that reports the recorded call's tokens, cost and latency (measure 8)
-    instead of zeros. Nothing is spent: the numbers describe the original call."""
+    """RecordedProvider that hands out a prompt's recorded answers in the order they were given
+    and reports each one's original tokens, cost and latency (measure 8) instead of zeros.
+    Nothing is spent: the numbers describe the original calls."""
 
-    def __init__(self, records: dict[str, dict], calls: Mapping[str, LLMCall], model: str) -> None:
-        super().__init__(records, model=model)
-        self.calls = dict(calls)
+    def __init__(self, answers: dict[str, list[dict]], calls: Mapping[str, list[LLMCall | None]],
+                 model: str) -> None:
+        super().__init__({key: outputs[-1] for key, outputs in answers.items() if outputs}, model=model,
+                         sequences=answers)
+        self.calls = {key: list(value) for key, value in calls.items()}
 
     def complete(self, system: str, user: str, schema: dict, purpose: str) -> tuple[dict, LLMCall]:
+        key = prompt_key(system, user)
+        index = self.next_index(key)
         output, call = super().complete(system, user, schema, purpose)
-        original = self.calls.get(prompt_key(system, user))
+        originals = self.calls.get(key) or []
+        original = originals[min(index, len(originals) - 1)] if originals else None
         if call.ok and original is not None:
             call = call.model_copy(update={name: getattr(original, name) for name in _METERING})
         return output, call
 
 
-def read_recordings(path: str | Path) -> tuple[dict[str, dict], dict[str, LLMCall], str | None]:
-    """(answers by prompt key, original calls by prompt key, model) from a recordings file."""
+def read_recordings(path: str | Path) -> tuple[dict[str, list[dict]], dict[str, list[LLMCall | None]], str | None]:
+    """(answers by prompt key, original calls by prompt key, model) from a recordings file; each
+    prompt's answers and calls in the order given (a format-1 file has one answer per prompt)."""
     data = json.loads(Path(path).read_text(encoding="utf-8"))
-    if data.get("format") != RECORDINGS_FORMAT:
+    version = data.get("format")
+    if version not in (RECORDINGS_FORMAT, _RECORDINGS_FORMAT_V1):
         raise ValueError(f"{path} is not a SOC Copilot LLM recordings file")
-    items = data.get("records", {})
-    records = {key: item["output"] for key, item in items.items()}
-    calls = {key: LLMCall.model_validate(item["call"]) for key, item in items.items() if item.get("call")}
-    return records, calls, data.get("model")
+    answers: dict[str, list[dict]] = {}
+    calls: dict[str, list[LLMCall | None]] = {}
+    for key, item in data.get("records", {}).items():
+        entries = item["answers"] if version == RECORDINGS_FORMAT else [item]
+        answers[key] = [entry["output"] for entry in entries]
+        calls[key] = [LLMCall.model_validate(entry["call"]) if entry.get("call") else None for entry in entries]
+    return answers, calls, data.get("model")
 
 
 def write_recordings(path: str | Path, recorder: _Recorder, model: str | None) -> Path:
-    """Add the recorder's answers to the recordings file (earlier answers are kept)."""
+    """Write the recorder's answers, every answer of a prompt in the order given. Prompts this
+    recorder never saw keep their answers from an existing file (a format-1 file is converted)."""
     path = Path(path)
     items: dict[str, Any] = {}
+
+    def entries(outputs: Sequence[dict], calls: Sequence[LLMCall | None]) -> dict[str, Any]:
+        return {"answers": [{"output": output,
+                             "call": calls[i].model_dump(mode="json") if i < len(calls) and calls[i] else None}
+                            for i, output in enumerate(outputs)]}
+
     if path.is_file():
-        items = json.loads(path.read_text(encoding="utf-8")).get("records", {})
-    for key, output in recorder.records.items():
-        call = recorder.calls.get(key)
-        items[key] = {"output": output, "call": call.model_dump(mode="json") if call else None}
+        old_answers, old_calls, _ = read_recordings(path)
+        items = {key: entries(outputs, old_calls.get(key, [])) for key, outputs in old_answers.items()}
+    for key, outputs in recorder.sequences.items():
+        items[key] = entries(outputs, recorder.calls.get(key, []))
     path.parent.mkdir(parents=True, exist_ok=True)
     data = {"format": RECORDINGS_FORMAT, "model": model, "records": items}
     path.write_text(json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
@@ -200,9 +221,9 @@ class Layer2:
                 raise FileNotFoundError(
                     f"no LLM recordings at {self.recordings}: evaluate once with a real model "
                     "(e.g. reasoner='anthropic'), which records every answer there")
-            records, calls, recorded_model = read_recordings(self.recordings)
+            answers, calls, recorded_model = read_recordings(self.recordings)
             self.model = recorded_model or self.model
-            self.provider = _Replayer(records, calls, self.model or "recorded")
+            self.provider = _Replayer(answers, calls, self.model or "recorded")
         else:  # a real model (a hosted one costs money): used only when asked
             self.provider = _Recorder(provider or _real_provider(kind, self.model))
         # Offline nothing is spent, so no cap. A real model uses the caller's ledger (R6.4).
@@ -223,7 +244,7 @@ class Layer2:
 
     def save_recordings(self) -> Path | None:
         """Write what a real model answered (nothing for the offline reasoners)."""
-        if isinstance(self.provider, _Recorder) and self.provider.records:
+        if isinstance(self.provider, _Recorder) and self.provider.sequences:
             return write_recordings(self.recordings, self.provider, self.model)
         return None
 
@@ -330,6 +351,7 @@ def evaluate(
     relabel: bool = False,
     write: bool = True,
     runs_per_scenario: int | None = None,
+    layer2: Layer2 | None = None,
 ) -> dict[str, Any]:
     """Measures 1-5 and 8 over every saved run under ``runs_root``; returns the results dict.
 
@@ -342,6 +364,9 @@ def evaluate(
     ``runs_per_scenario``: measures 3-5 and 8 only on the first N runs of every scenario (all if
     None), e.g. to compare an expensive model on a few runs; every fold still trains on all the
     runs of the other scenarios, so the picked runs get the same triage as in a full evaluation.
+    ``layer2``: a Layer 2 set-up the caller shares with later experiments (``provider``,
+    ``ledger`` and ``recordings`` are then ignored, and the caller saves the recordings). One
+    recorder or replayer for the whole evaluation keeps a prompt's answers in one order.
     """
     runs_root, out_dir = Path(runs_root), Path(out_dir)
     runs = load_runs(runs_root, relabel=relabel)
@@ -349,8 +374,10 @@ def evaluate(
         raise ValueError(f"no saved runs under {runs_root}")
     techniques = load_attack_techniques()
     reference_dir = Path(reference_dir) if reference_dir is not None else out_dir / "reference_reports"
-    layer2 = Layer2(reasoner, provider_model, provider=provider, ledger=ledger, recordings=recordings,
-                    recordings_dir=out_dir / "llm_recordings")
+    shared = layer2 is not None
+    if layer2 is None:
+        layer2 = Layer2(reasoner, provider_model, provider=provider, ledger=ledger, recordings=recordings,
+                        recordings_dir=out_dir / "llm_recordings")
 
     folds: list[dict[str, Any]] = []
     rows: dict[str, list[dict[str, Any]]] = {"chain": [], "time_to_detect": [], "report_rubric": [], "cost": []}
@@ -372,7 +399,8 @@ def evaluate(
                 rows[measure].append(row)
             all_calls += processed.llm_calls
             incidents_analysed += measured["cost"]["incidents"]
-    layer2.save_recordings()
+    if not shared:
+        layer2.save_recordings()
 
     by_scenario = sorted(runs, key=lambda run: run.scenario)  # stable: time order within a scenario
     memory = [row["peak_memory_mb"] for row in rows["cost"] if row["peak_memory_mb"] is not None]
