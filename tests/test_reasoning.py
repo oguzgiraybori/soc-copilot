@@ -310,6 +310,26 @@ def test_model_cannot_lower_severity_below_deterministic_floor(case):
     assert analysis.report.severity == "critical"  # two compromised hosts
 
 
+def test_an_answer_without_recommendations_gets_the_templates(case):
+    # Claude Haiku returned no recommendation in 14 of 117 analyses (F9): the analyst still gets
+    # the deterministic ones, marked as template output (D23).
+    incident, alerts = case
+    isolate = "[template] Isolate web-01 from the range network (needs analyst approval)."
+    investigate = {f"[template] Investigate {host}: review the commands and files in the cited alerts."
+                   for host in ("web-01", "db-01")}
+    for recommendations in ([], [{"text": "Rotate all keys.", "citations": []}]):  # none, or none verifies
+        output = good_output()
+        output["report"]["recommendations"] = recommendations
+        analysis = LLMReasoner(MockProvider(output), SpendLedger(None), ALLOWLIST).analyze(incident, alerts)
+        texts = [claim.text for claim in analysis.report.recommendations]
+        assert texts[0] == isolate and set(texts[1:]) == investigate, recommendations
+        assert all(claim.verified and claim.alert_ids for claim in analysis.report.recommendations)
+        assert analysis.engine == "llm:mock/mock"  # still the model's analysis
+    # An answer with a verified recommendation keeps its own.
+    own = LLMReasoner(MockProvider(good_output()), SpendLedger(None), ALLOWLIST).analyze(incident, alerts)
+    assert [claim.text for claim in own.report.recommendations] == ["Isolate web-01."]
+
+
 def test_injection_is_surfaced_and_changes_nothing_else():
     clean_alerts, injected_alerts = make_alerts(), make_alerts(user_agent=INJECTION)
     provider = MockProvider(good_output())

@@ -44,6 +44,8 @@ from soc_copilot.reasoning.verify import detect_injection, load_attack_technique
 log = logging.getLogger(__name__)
 
 SEVERITIES = ["low", "medium", "high", "critical"]
+#: Prefix of a recommendation the template added to a model's analysis (the recommendation floor, D23).
+TEMPLATE_MARK = "[template] "
 
 
 def incident_severity(incident: Incident) -> str:
@@ -194,17 +196,25 @@ class TemplateReasoner:
         if technique_claims:
             sections.append(ReportSection(title="Techniques", claims=technique_claims))
 
+        return IncidentReport(title=title, severity=severity, sections=sections,
+                              recommendations=self.recommendations(incident, proposal))
+
+    def recommendations(self, incident: Incident, proposal: ContainmentProposal | None) -> list[Claim]:
+        """Isolate the proposed host, investigate every compromised host; each cites its evidence.
+        Also LLMReasoner's floor when a model's answer has no recommendation left (decision D23)."""
         recommendations = []
         if proposal:
             recommendations.append(Claim(
                 text=f"Isolate {proposal.target} from the range network (needs analyst approval).",
                 alert_ids=list(proposal.alert_ids), host=proposal.target, verified=True))
-        for claim in host_claims:
-            if state_of(claim.host or "") == HostState.COMPROMISED.value:
+        for host in incident.hosts:
+            state = incident.host_states.get(host)
+            top = sorted((e for e in incident.events if e.host == host), key=lambda e: -e.rule_level)
+            if top and getattr(state, "value", state) == HostState.COMPROMISED.value:
                 recommendations.append(Claim(
-                    text=f"Investigate {claim.host}: review the commands and files in the cited alerts.",
-                    alert_ids=list(claim.alert_ids), host=claim.host, verified=True))
-        return IncidentReport(title=title, severity=severity, sections=sections, recommendations=recommendations)
+                    text=f"Investigate {host}: review the commands and files in the cited alerts.",
+                    alert_ids=[e.alert_id for e in top[:3]], host=host, verified=True))
+        return recommendations
 
     def propose(self, incident: Incident, now: datetime) -> ContainmentProposal | None:
         """Isolate the entry host if it is compromised (it is the attacker's foothold), else the
@@ -299,6 +309,16 @@ class LLMReasoner:
             log.info("incident %s: severity raised from %s to the deterministic floor %s",
                      incident.id, report.severity, floor)
             report = report.model_copy(update={"severity": floor})
+        if not report.recommendations:
+            # The model gave none, or none survived verification (Claude Haiku: 14 of 117 analyses,
+            # F9): the analyst still gets the template's, marked as such (D23). The prompt does not
+            # change, so recorded answers still replay.
+            fallback = [claim.model_copy(update={"text": f"{TEMPLATE_MARK}{claim.text}"})
+                        for claim in self.template.recommendations(incident, result.proposal)]
+            if fallback:
+                log.info("incident %s v%s: no recommendation from the model; %d added from the template",
+                         incident.id, incident.version, len(fallback))
+                report = report.model_copy(update={"recommendations": fallback})
         return IncidentAnalysis(
             incident_id=incident.id,
             incident_version=incident.version,
