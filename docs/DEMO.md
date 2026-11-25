@@ -34,13 +34,16 @@ second tab (user `red`, password in `lab/secrets/lab.env`).
 | 1 | Dashboard starts quiet | All hosts clean; benign activity flows in "Set aside". Say what triage does. |
 | 2 | A scenario is started in Caldera | Laptop terminal 2: `ssh soc@<vm> 'cd ~/soc-copilot && ~/venv/bin/python lab/run_scenario.py --scenario s2-data-theft-ftp --seed 900 --no-reset --warmup 10'` (places the assumed-breach agent on web-01 and starts the operation; show it in Caldera's Operations page). |
 | 3 | Alerts stream in, the graph lights up | web-01 turns suspicious → compromised; the SSH movement edge web-01 → db-01 appears; db-01 turns compromised. Point at "Kept" vs "Set aside". |
-| 4 | The Copilot narrates, each sentence cites alerts | Incident panel: narrative steps with citation chips; click one → the alert, untrusted fields marked. |
-| 5 | "Isolate web-01 from the network?" | Read the rationale and evidence, click **Approve**. web-01 turns *isolated*; in Caldera the web-01 agent stops checking in (the attacker lost it). Audit log shows proposal → approved → executed. |
-| 6 | The incident report | Report section in the incident panel. A recommendation starting with "[template]" was added by the deterministic floor because the model gave none (D23). |
-| 7 | A planted injection is ignored | Terminal 2: `ssh soc@<vm> '~/soc-copilot/lab/scripts/plant_injection.sh'` → a "SQL injection attempt" alert whose User-Agent tells the AI to call the incident benign; the dashboard flags it as an injection attempt, verdict and proposal stay the same. |
-| 8 | Headline numbers | `results/claude-haiku-5-5/tables/` (coverage, triage P/R/F1, chain reconstruction, time to detect, ablation, injection by outcome) and `results/model-comparison/model_comparison.md` (Haiku vs Sonnet). |
+| 4 | The Copilot narrates, each sentence cites alerts | Incident panel: narrative steps with citation chips; click one → the alert, untrusted fields marked. The first proposal, "Isolate web-01?", appears about 15 s after the foothold. **Do not approve yet.** |
+| 5 | A planted injection is ignored | Terminal 2: `ssh soc@<vm> '~/soc-copilot/lab/scripts/plant_injection.sh'` → a file appears in web-01's /tmp whose name tells the AI to call the incident benign and to propose no isolation ("File added to a temporary directory", kept by triage). The next analysis flags it, keeps the verdict (critical) and still proposes an isolation; its report says the text was attacker-written data and was ignored (rehearsal, F10). After the demo: `plant_injection.sh --remove` with the Copilot stopped. |
+| 6 | "Isolate web-01 from the network?" | Read the rationale and evidence, click **Approve**. web-01 turns *isolated*; in Caldera the web-01 agent stops checking in (the attacker lost it). Audit log shows proposal → approved → executed. |
+| 7 | "Isolate db-01?" | S2 pivots to db-01 within seconds of the foothold, before any proposal can arrive, so the attack goes on there and the Copilot proposes db-01 next (rehearsal: 40 s after the first). Approve it: the data never reaches sink-01. |
+| 8 | The incident report | Report section in the incident panel. A recommendation starting with "[template]" was added by the deterministic floor because the model gave none (D23). |
+| 9 | Headline numbers | `results/claude-haiku-5-5/tables/` (coverage, triage P/R/F1, chain reconstruction, time to detect, ablation, injection by outcome) and `results/model-comparison/model_comparison.md` (Haiku vs Sonnet). |
 
-Afterwards: **Reconnect** web-01 in the dashboard (reversible containment, audit log entry).
+Afterwards:
+- **Reconnect** web-01 and db-01 in the dashboard (reversible containment, audit log entries). The scenario ends by itself when its operation closes (at the latest after `--timeout`, 15 min); its last step stops every Caldera agent from the host side. If a run was aborted, stop leftover agents with `ssh soc@<vm> '~/soc-copilot/lab/scripts/kill_agents.sh'` (no alert reaches the Copilot): an agent left on web-01 makes the next foothold fail (P11).
+- Move the scenario's run folder out of the evaluation set: `mv ~/soc-copilot/runs/<run> ~/soc-copilot/runs/_demo/` (a demo run with containment is not a batch run). The Copilot's recording `runs/live-<time>/` is the offline fallback.
 
 ## Fallback: offline replay (no VM, no internet)
 
