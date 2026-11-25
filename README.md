@@ -114,7 +114,8 @@ ssh -N -L 8000:127.0.0.1:8000 -L 8888:127.0.0.1:8888 soc@<vm>
 
 ### LLM key (Layer 2)
 
-Claude through the Anthropic API (Haiku 5.5 by default, Sonnet 5.5 for the demo). The key lives
+Claude through the Anthropic API (Haiku 5.5: the evaluated, default and demo model; Sonnet 5.5 was
+compared on five runs, see docs/DECISIONS.md F9 and D23). The key lives
 only in a git-ignored file that the app reads; it is never exported to the shell environment.
 
 ```sh

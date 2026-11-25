@@ -54,10 +54,11 @@ max_analyses = 20       # per incident: a long-running incident must not keep ca
 
 [llm]
 # Layer 2 model (R6.3, decision D18): Claude through the Anthropic API, as in the brief.
-# Haiku 5.5 by default; Sonnet 5.5 for the demo and the model comparison. The API key lives in
-# the git-ignored file below, read only by the app (never exported to the shell, brief §11).
+# Haiku 5.5 is the evaluated, default and demo model (D23); Sonnet 5.5 was compared on five
+# runs (F9). The API key lives in the git-ignored file below, read only by the app (never
+# exported to the shell, brief §11).
 provider = "anthropic"          # anthropic | gemini | ollama | mock | template (no LLM)
-model = "claude-haiku-5-5"      # demo / model comparison: claude-sonnet-5-5
+model = "claude-haiku-5-5"      # comparison model: claude-sonnet-5-5
 effort = "low"                  # thinking depth (Claude effort / Gemini thinking level)
 max_tokens = 8000
 spend_cap_usd = 30.0            # app-level hard cap over every call in the spend ledger (R6.4)

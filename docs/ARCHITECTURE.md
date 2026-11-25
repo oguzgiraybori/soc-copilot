@@ -9,7 +9,7 @@ refer to the project brief v1.1. Shared types live in `src/soc_copilot/models.py
 |---|---|
 | VPS (Google Cloud e2-standard-4: 4 vCPU, 16 GB, 100 GB, Ubuntu 24.04, europe-west1) | Docker: range hosts, Wazuh manager, Caldera, SOC Copilot backend + dashboard (live). Only SSH is reachable from the internet. |
 | Laptop (Windows 10, Python 3.14) | The git repo, development and tests on saved runs, evaluation harness, offline replay, the browser. |
-| Anthropic API | Layer 2 model (default `claude-haiku-5-5`; `claude-sonnet-5-5` for the demo and the model comparison). |
+| Anthropic API | Layer 2 model: `claude-haiku-5-5` (evaluated, default and demo model, D23); `claude-sonnet-5-5` was compared on five runs (F9). |
 
 Code moves laptop → VPS with `git push vps dev` (bare repo on the VPS, a post-receive hook
 checks it out into `~/soc-copilot`). Saved runs move VPS → laptop with `scripts/pull_runs.sh`
