@@ -315,6 +315,19 @@ def cmd_eval(args: argparse.Namespace, config: Config) -> int:
     return 0
 
 
+def cmd_compare(args: argparse.Namespace, config: Config) -> int:
+    """Two evaluations side by side on the held-out runs they share (e.g. Haiku vs Sonnet)."""
+    from soc_copilot.eval import load_results
+    from soc_copilot.eval.compare import compare, comparison_markdown, write_comparison
+
+    comparison = compare(load_results(args.a), load_results(args.b))
+    print(comparison_markdown(comparison))
+    if args.out:
+        written = write_comparison(comparison, args.out)
+        print(f"wrote {', '.join(path.as_posix() for path in written)}")
+    return 0
+
+
 # ------------------------------------------------------------------ serve helpers
 
 
@@ -506,6 +519,12 @@ def build_parser() -> argparse.ArgumentParser:
                    help="measures 3-5 and 8 only on the first N runs of every scenario (default: all), e.g. "
                         "to compare an expensive model on a few runs; triage folds still train on every run")
     p.set_defaults(func=cmd_eval)
+
+    p = sub.add_parser("compare", help="two evaluations side by side on the held-out runs they share")
+    p.add_argument("a", help="results folder of the first evaluation (with results.json)")
+    p.add_argument("b", help="results folder of the second evaluation")
+    p.add_argument("--out", help="also write model_comparison.md and .json into this folder")
+    p.set_defaults(func=cmd_compare)
     return parser
 
 
