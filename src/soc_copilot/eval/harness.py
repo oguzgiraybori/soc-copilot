@@ -3,7 +3,7 @@
     evaluate("runs", "results")                       # template reasoner: offline, free (default)
     evaluate("runs", "results", reasoner="mock")      # the LLM code path with a canned model, free
     evaluate("runs", "results", reasoner="recorded")  # replays answers recorded earlier, free
-    evaluate("runs", "results", reasoner="gemini")    # a real model: costs money, only when asked
+    evaluate("runs", "results", reasoner="anthropic") # a real model: costs money, only when asked
 
 What it does - one plain leave-one-scenario-out loop (R4.3):
 
@@ -88,8 +88,8 @@ REAL_REASONERS = ("gemini", "anthropic", "ollama")  # only when asked
 REASONERS = OFFLINE_REASONERS + REAL_REASONERS
 DEFAULT_MODELS = {
     "gemini": gemini.DEFAULT_MODEL,
-    "recorded": gemini.DEFAULT_MODEL,  # recordings are made with the default model unless told otherwise
     "anthropic": "claude-haiku-5-5",
+    "recorded": "claude-haiku-5-5",  # recordings are made with the default model (D18) unless told otherwise
     "mock": "mock",
 }
 #: The app-level cap (R6.4) when the caller passes no ledger. The CLI should pass the persistent
@@ -198,7 +198,7 @@ class Layer2:
             if not self.recordings.is_file():
                 raise FileNotFoundError(
                     f"no LLM recordings at {self.recordings}: evaluate once with a real model "
-                    "(e.g. reasoner='gemini'), which records every answer there")
+                    "(e.g. reasoner='anthropic'), which records every answer there")
             records, calls, recorded_model = read_recordings(self.recordings)
             self.model = recorded_model or self.model
             self.provider = _Replayer(records, calls, self.model or "recorded")

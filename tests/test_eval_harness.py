@@ -14,7 +14,7 @@ import pytest
 
 from soc_copilot.eval import evaluate, load_results, load_run, load_runs
 from soc_copilot.eval.datasets import expected_steps
-from soc_copilot.eval.harness import RESULTS_FILE
+from soc_copilot.eval.harness import RESULTS_FILE, Layer2
 from soc_copilot.eval.reference import (
     IMPACT_PLACEHOLDER,
     RECOMMENDATIONS_PLACEHOLDER,
@@ -231,6 +231,14 @@ def test_a_real_model_evaluation_is_recorded_and_replayed_offline(runs_root, tmp
 def test_recorded_reasoner_needs_a_recordings_file(runs_root, tmp_path):
     with pytest.raises(FileNotFoundError, match="no LLM recordings"):
         evaluate(runs_root, tmp_path, reasoner="recorded", write=False)
+
+
+def test_recorded_reasoner_replays_the_default_claude_model_unless_told_otherwise(tmp_path):
+    # Claude Haiku is the default model (D18), so its recordings are what "recorded" replays.
+    with pytest.raises(FileNotFoundError, match="claude-haiku-5-5.json"):
+        Layer2("recorded", recordings_dir=tmp_path)
+    with pytest.raises(FileNotFoundError, match="claude-sonnet-5-5.json"):
+        Layer2("recorded", "claude-sonnet-5-5", recordings_dir=tmp_path)
 
 
 def test_mock_reasoner_exercises_the_llm_path_for_free(runs_root, tmp_path):
