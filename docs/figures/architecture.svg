@@ -30,7 +30,7 @@
   <rect class="tool" x="40" y="140" width="105" height="48" rx="6"/><text class="t" x="50" y="160">ws-01</text><text class="s" x="50" y="177">alice's PC</text>
   <rect class="tool" x="157" y="140" width="105" height="48" rx="6"/><text class="t" x="167" y="160">sink-01</text><text class="s" x="167" y="177">exfil sink</text>
   <text class="s" x="40" y="208">each host: Wazuh agent, snoopy</text>
-  <text class="s" x="40" y="223">(command lines), benign activity</text>
+  <text class="s" x="40" y="223">benign activity (all but the sink)</text>
   <rect class="tool" x="40" y="238" width="150" height="50" rx="6"/><text class="t" x="50" y="258">MITRE Caldera 5.3</text><text class="s" x="50" y="275">stock abilities only</text>
 
   <!-- Wazuh -->
