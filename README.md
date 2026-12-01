@@ -172,6 +172,22 @@ report rubric (with reference reports drafted from ground truth in
 `results/reference_reports/`, to be completed by hand), ablation, injection robustness,
 cost and memory.
 
+Model comparison on a few runs, with the same triage folds (decisions log F9):
+
+```sh
+soc-copilot eval --reasoner anthropic --model claude-sonnet-5-5 --main-runs-per-scenario 1 --out results/claude-sonnet-5-5
+soc-copilot compare results/claude-haiku-5-5 results/claude-sonnet-5-5 --out results/model-comparison
+```
+
+## 4. Demo, report and decision log
+
+- Demo runbook (checklist, live storyline, offline fallback): [`docs/DEMO.md`](docs/DEMO.md).
+  `lab/scripts/plant_injection.sh` plants the prompt-injection test case; `lab/scripts/kill_agents.sh`
+  stops Caldera agents left over from an earlier demo (from the host side, so no alert shows).
+- Final report: [`docs/reports/final_report.html`](docs/reports/final_report.html), rendered to PDF in
+  the same folder (Chrome: `--headless=new --no-pdf-header-footer --print-to-pdf`).
+- Decisions, problems and findings, the "lessons learned": [`docs/DECISIONS.md`](docs/DECISIONS.md).
+
 ## Safety
 
 All attack activity stays inside the isolated range on the VM, against hosts we control; only
