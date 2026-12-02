@@ -184,8 +184,9 @@ soc-copilot compare results/claude-haiku-5-5 results/claude-sonnet-5-5 --out res
 - Demo runbook (checklist, live storyline, offline fallback): [`docs/DEMO.md`](docs/DEMO.md).
   `lab/scripts/plant_injection.sh` plants the prompt-injection test case; `lab/scripts/kill_agents.sh`
   stops Caldera agents left over from an earlier demo (from the host side, so no alert shows).
-- Final report: [`docs/reports/final_report.html`](docs/reports/final_report.html), rendered to PDF in
-  the same folder (Chrome: `--headless=new --no-pdf-header-footer --print-to-pdf`).
+- Final report: [`docs/reports/final_report.html`](docs/reports/final_report.html), rendered to
+  [`SOC_Copilot_Final_Report.pdf`](docs/reports/SOC_Copilot_Final_Report.pdf)
+  (Chrome: `--headless=new --no-pdf-header-footer --print-to-pdf`).
 - Decisions, problems and findings, the "lessons learned": [`docs/DECISIONS.md`](docs/DECISIONS.md).
 
 ## Safety
