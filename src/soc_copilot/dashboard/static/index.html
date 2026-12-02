@@ -4,92 +4,119 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SOC Copilot</title>
-  <!-- Everything is served locally: no CDN at runtime, so offline replay works (R7.5). -->
+  <!-- Everything is served locally: no CDN and no web fonts at runtime, so offline replay works (R7.5). -->
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <!-- Top bar: mode, clock, alert counters, LLM spend, replay controls -->
+  <!-- Top bar: mode, run, clock, alert counters, LLM spend, replay controls -->
   <header id="topbar">
     <div class="brand">
-      <span id="title">SOC Copilot</span>
-      <span id="mode-badge" class="badge mode-live">LIVE</span>
+      <span id="brand-name" class="brand-name">SOC Copilot</span>
+      <span id="mode-badge" class="mode-badge mode-live"><span class="live-dot" aria-hidden="true"></span><span id="mode-text">LIVE</span></span>
+      <span id="run-name" class="run-name"></span>
     </div>
-    <div id="clock" class="clock" title="Local time (replay: time of the replayed alerts)">--:--:--</div>
+    <div class="stack" title="Local time (replay: time of the replayed alerts)">
+      <span id="clock-label" class="micro">LOCAL TIME</span>
+      <span id="clock" class="clock">--:--:--</span>
+    </div>
     <div class="counters">
-      <span class="counter">Received <b id="count-received">0</b></span>
-      <span class="counter">Kept <b id="count-kept">0</b></span>
-      <span class="counter">Set aside <b id="count-aside">0</b></span>
+      <div class="stack"><span class="micro">RECEIVED</span><span id="count-received" class="count">0</span></div>
+      <div class="stack"><span class="micro">KEPT</span><span id="count-kept" class="count kept">0</span></div>
+      <div class="stack"><span class="micro">SET ASIDE</span><span id="count-aside" class="count">0</span></div>
     </div>
-    <div id="spend" class="spend" title="Hosted LLM spend against the cap (R6.4)">LLM $0.00</div>
+    <div id="spend" class="stack spend" title="Hosted LLM spend against the cap (R6.4)">
+      <span class="micro">LLM SPEND</span>
+      <span class="spend-line"><b id="spend-total">$0.00</b><span id="spend-rest" class="spend-rest"></span></span>
+      <span id="spend-meter" class="meter"><span id="spend-fill"></span></span>
+    </div>
     <div id="replay-controls" class="replay-controls" hidden>
-      <button type="button" class="btn small" data-replay="play">Play</button>
-      <button type="button" class="btn small" data-replay="pause">Pause</button>
-      <button type="button" class="btn small" data-speed="1">1x</button>
-      <button type="button" class="btn small" data-speed="5">5x</button>
-      <button type="button" class="btn small" data-speed="20">20x</button>
+      <div class="seg" role="group" aria-label="Replay">
+        <button type="button" data-replay="play">Play</button>
+        <button type="button" data-replay="pause">Pause</button>
+      </div>
+      <div class="seg" role="group" aria-label="Replay speed">
+        <button type="button" data-speed="1">1×</button>
+        <button type="button" data-speed="5">5×</button>
+        <button type="button" data-speed="20">20×</button>
+      </div>
     </div>
-    <label class="analyst">Analyst <input id="analyst" type="text" value="analyst" maxlength="64" autocomplete="off"></label>
-    <span id="conn" class="conn conn-wait">connecting</span>
-    <div id="status-msg" class="status-msg"></div>
   </header>
 
   <div id="toast" class="toast" role="alert" hidden></div>
 
   <main>
     <!-- Left: live attack graph (R7.1) -->
-    <section id="graph-panel" class="panel">
-      <h2>Attack graph</h2>
+    <section id="graph-panel">
+      <h2 class="panel-title">Attack graph</h2>
       <div id="graph" aria-label="Attack graph: hosts and attacker movement"></div>
       <ul class="legend" aria-label="Host states">
         <li><span class="swatch clean"></span>clean</li>
         <li><span class="swatch suspicious"></span>suspicious</li>
         <li><span class="swatch compromised"></span>compromised</li>
         <li><span class="swatch isolated"></span>isolated</li>
-        <li><span class="arrow-sample"></span>attacker movement (first seen)</li>
+        <li class="move"><span class="move-sample"></span>movement · first seen</li>
       </ul>
     </section>
 
-    <!-- Right: incident view (R7.3), containment proposal (R8), audit log (R8.4) -->
-    <section id="side" class="panel">
-      <nav id="incident-tabs" class="incident-tabs" aria-label="Incidents"></nav>
+    <!-- Right: pending decisions first (R8), then the selected incident (R7.3) in tabs,
+         with the audit log (R8.4) -->
+    <section id="side">
+      <div id="decisions"></div>
+      <nav id="incident-tabs" aria-label="Incidents"></nav>
+      <div id="incident-head"></div>
       <div id="injection-banner" class="injection-banner" role="alert" hidden></div>
-      <div id="proposals"></div>
-      <div id="incident"></div>
-      <section class="audit-panel">
-        <h2>Audit log</h2>
-        <ol id="audit" class="audit"></ol>
-      </section>
+      <div id="containment"></div>
+      <div id="tabbar" class="tabbar" role="tablist" aria-label="Incident view" hidden>
+        <button type="button" role="tab" data-tab="chain">Attack chain<span id="chain-n" class="tab-count"></span></button>
+        <button type="button" role="tab" data-tab="report">Report</button>
+        <button type="button" role="tab" data-tab="audit">Audit log<span id="audit-n" class="tab-count"></span></button>
+      </div>
+      <div id="tab-content" class="tab-content" role="tabpanel"></div>
+      <div id="empty-state" class="empty-state">
+        <div class="empty-title">No incidents yet</div>
+        <div class="empty-text">Triage is setting benign activity aside. When it keeps related alerts, the incident, the Copilot's cited analysis and any containment proposal appear here.</div>
+      </div>
     </section>
   </main>
 
   <!-- Bottom: live alert stream, what triage kept and what it set aside (R7.2) -->
-  <section id="stream">
+  <section id="stream" aria-label="Alert stream">
     <div class="stream-col">
-      <h2>Kept <span id="kept-n" class="muted">0</span></h2>
-      <table class="alerts">
-        <thead><tr><th>Time</th><th>Host</th><th>Level</th><th>Rule</th><th>Score</th></tr></thead>
-        <tbody id="kept-rows"></tbody>
-      </table>
+      <div class="stream-head">
+        <div class="stream-title"><h2>Kept</h2><span id="kept-n" class="stream-count">0</span><span class="stream-caption">sent on to correlation</span></div>
+        <div class="agrid col-head"><span>TIME</span><span>HOST</span><span class="c">LVL</span><span>RULE</span><span class="r">SCORE</span></div>
+      </div>
+      <div id="kept-rows" class="rows"></div>
     </div>
     <div class="stream-col">
-      <h2>Set aside <span id="aside-n" class="muted">0</span></h2>
-      <table class="alerts">
-        <thead><tr><th>Time</th><th>Host</th><th>Level</th><th>Rule</th><th>Score</th></tr></thead>
-        <tbody id="aside-rows"></tbody>
-      </table>
+      <div class="stream-head">
+        <div class="stream-title"><h2>Set aside</h2><span id="aside-n" class="stream-count">0</span><span class="stream-caption">below the triage threshold</span></div>
+        <div class="agrid col-head"><span>TIME</span><span>HOST</span><span class="c">LVL</span><span>RULE</span><span class="r">SCORE</span></div>
+      </div>
+      <div id="aside-rows" class="rows"></div>
     </div>
   </section>
 
+  <!-- Status bar: connection, pipeline status, analyst name -->
+  <footer id="statusbar">
+    <span id="conn" class="conn conn-wait"><span class="dot"></span><span id="conn-text">Connecting…</span></span>
+    <span id="status-msg" class="status-msg"></span>
+    <label class="analyst">Analyst<input id="analyst" type="text" value="analyst" maxlength="64" autocomplete="off"></label>
+  </footer>
+
   <!-- Alert detail: opened from a citation chip or an alert row -->
   <dialog id="alert-dialog" class="alert-dialog" aria-label="Alert detail">
-    <div class="dialog-head">
-      <span>Alert detail</span>
-      <button type="button" id="alert-close" class="btn small">Close</button>
+    <div class="dlg-head">
+      <div class="dlg-heading">
+        <div id="alert-eyebrow" class="dlg-eyebrow"></div>
+        <div id="alert-title" class="dlg-title"></div>
+        <div id="alert-chips" class="dlg-chips"></div>
+      </div>
+      <button type="button" id="alert-close" class="dlg-close">Close</button>
     </div>
-    <div id="alert-body"></div>
+    <div id="alert-body" class="dlg-body"></div>
   </dialog>
 
-  <script src="/static/vendor/cytoscape.min.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

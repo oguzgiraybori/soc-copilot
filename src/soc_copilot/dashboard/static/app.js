@@ -8,6 +8,10 @@
  *      missed, the snapshot is simply loaded again.
  *   Live mode and offline replay (R7.5) send the same events, so this one page serves both.
  *
+ * Layout: top bar; attack graph (left) and the analyst's panel (right: every pending
+ * containment decision first, then the selected incident, in tabs); the alert stream;
+ * a status bar.
+ *
  * Security (R9.1): alert fields can be written by an attacker (user agents, file names,
  * command lines...). All data is put on the page with createElement + textContent, and
  * nothing is ever assigned to innerHTML, so text that looks like HTML or script is shown
@@ -36,10 +40,13 @@ const S = {
   analyses: {},           // incident id -> latest IncidentAnalysis
   proposals: {},          // id -> ContainmentProposal
   audit: [],              // AuditEvents, oldest first
+  reached: {},            // proposal id -> time it reached the analyst (its proposal_created event)
   selected: null,         // selected incident id
   userPicked: false,      // the analyst clicked an incident tab: stop auto-selecting
   reasons: {},            // proposal id -> reject reason being typed
   replayTime: null,       // replay clock: time of the last replayed alert
+  tab: 'chain',           // incident view tab: 'chain' | 'report' | 'audit'
+  injOpen: false,         // injection warning expanded to show the flagged text?
 };
 
 const MAX_ALERTS = 2000;  // same limit as the server's DashboardState
@@ -47,33 +54,9 @@ const MAX_ROWS = 150;     // rows shown per alert column
 const SEVERITY = { clean: 0, suspicious: 1, compromised: 2 };
 const FALLBACK_UNTRUSTED = ['full_log', 'user', 'command', 'file_path', 'url', 'user_agent', 'extra'];
 
-// Fixed node positions (a compact 2x2 grid), so hosts never jump around on the projector.
-// Tight spacing on purpose: the graph is scaled to fit its panel, so less empty space between
-// the nodes means bigger nodes and text on a 1280x720 projector (R7.4).
-const POSITIONS = {
-  'web-01': { x: 150, y: 80 },
-  'db-01': { x: 520, y: 80 },
-  'ws-01': { x: 150, y: 245 },
-  'sink-01': { x: 520, y: 245 },
-};
-
-// Host-state colours: same values as style.css (colour-blind safe, plus text + border cues).
-const COLORS = {
-  clean: { fill: '#37474f', line: '#81c784', text: '#ffffff', border: 'solid', width: 3 },
-  suspicious: { fill: '#e69f00', line: '#ffe08a', text: '#000000', border: 'solid', width: 5 },
-  compromised: { fill: '#c62828', line: '#ff8a80', text: '#ffffff', border: 'double', width: 9 },
-  isolated: { fill: '#0b4f8a', line: '#56b4e9', text: '#ffffff', border: 'dashed', width: 6 },
-};
-
-const STATUS_TEXT = {
-  pending: 'waiting for the analyst',
-  approved: 'approved',
-  executed: 'executed: host isolated',
-  failed: 'execution failed',
-  refused: 'refused',
-  rejected: 'rejected',
-  reverted: 'reverted: host reconnected',
-};
+// Fixed slots of the two-column host grid, so hosts never jump around on the projector.
+// Other hosts follow in the order they were first seen.
+const SLOTS = ['web-01', 'db-01', 'ws-01', 'sink-01'];
 
 const AUDIT_TEXT = {
   proposal_created: 'proposed',
@@ -84,6 +67,21 @@ const AUDIT_TEXT = {
   execution_failed: 'failed',
   reverted: 'reconnected',
 };
+
+// Colour class of each audit kind; everything else (refused, rejected, failed) is a warning.
+const AUDIT_CLASS = { proposal_created: 'proposed', approved: 'approved', executed: 'executed', reverted: 'executed' };
+
+// Containment rows: what happened to a proposal that is no longer waiting.
+const CONTAINMENT = {
+  executed: { chip: 'ISOLATED', title: (t) => `${t} isolated` },
+  approved: { chip: 'APPROVED', title: (t) => `Isolating ${t}` },
+  rejected: { chip: 'REJECTED', title: (t) => `Isolation of ${t} rejected` },
+  reverted: { chip: 'RECONNECTED', title: (t) => `${t} reconnected` },
+  refused: { chip: 'REFUSED', title: (t) => `Isolation of ${t} refused` },
+  failed: { chip: 'FAILED', title: (t) => `Isolation of ${t} failed` },
+};
+
+const CONN_TEXT = { ok: 'Live stream connected', wait: 'Connecting…', lost: 'Reconnecting…' };
 
 // ------------------------------------------------------------- small helpers
 
@@ -116,6 +114,16 @@ function fmtTime(iso) {
   return d.toLocaleTimeString('en-GB', { hour12: false });
 }
 
+/** "2:07" for a duration in milliseconds. */
+function fmtDuration(msec) {
+  const s = Math.max(0, Math.floor(msec / 1000));
+  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+}
+
+function plural(n, word) {
+  return `${n} ${word}${n === 1 ? '' : 's'}`;
+}
+
 function unique(list) {
   return [...new Set(list)];
 }
@@ -133,19 +141,48 @@ function detailText(res) {
   return d ? JSON.stringify(d) : 'HTTP ' + res.status;
 }
 
-let toastTimer = null;
-function showToast(text) {
-  const t = $('toast');
-  t.textContent = text;
-  t.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, 6000);
+/** The page's "now": the time of the replayed alerts in replay, the wall clock live. */
+function nowMs() {
+  return S.mode === 'replay' ? ms(S.replayTime) : Date.now();
 }
 
-function setConnection(kind, text) {
-  const c = $('conn');
-  c.className = 'conn conn-' + kind;
-  c.textContent = text;
+let toastTimer = null;
+/** Short message under the top bar: 'error' (6 s), 'ok' or 'info' (4.2 s). */
+function showToast(text, kind = 'error') {
+  const t = $('toast');
+  t.textContent = text;
+  t.className = 'toast toast-' + kind;
+  t.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, kind === 'error' ? 6000 : 4200);
+}
+
+function setConnection(kind) {
+  $('conn').className = 'conn conn-' + kind;
+  $('conn-text').textContent = CONN_TEXT[kind];
+}
+
+// Some parts of the page hold buttons and are redrawn often: during an attack the incidents
+// change every second. Replacing a button between mouse-down and mouse-up swallows the click
+// (found in the live containment test, 23 Nov), so those parts are only replaced when what
+// they show has changed.
+const shown = new Map(); // container -> key of what it shows
+
+function nodeKey(node) {
+  if (node.nodeType !== Node.ELEMENT_NODE) return node.textContent;
+  let key = '<' + node.tagName + '.' + node.className + '|' + (node.title || '') + '|' + (node.getAttribute('style') || '') + '>';
+  for (const child of node.childNodes) key += nodeKey(child);
+  return key + '</>';
+}
+
+/** Put `nodes` into `box` unless it already shows the same thing. True if replaced. */
+function swapIfChanged(box, nodes) {
+  const key = nodes.map(nodeKey).join('');
+  if (shown.get(box) === key) return false;
+  shown.set(box, key);
+  box.replaceChildren(...nodes);
+  return true;
 }
 
 // ------------------------------------- render batching (at most every 50 ms)
@@ -166,10 +203,10 @@ function renderDirty() {
   dirty.clear();
   if (parts.has('top')) renderTopBar();
   if (parts.has('graph')) renderGraph();
-  if (parts.has('incident')) { renderIncidentTabs(); renderIncident(); }
-  if (parts.has('proposals')) renderProposals();
-  if (parts.has('audit')) renderAudit();
-  if (parts.has('alerts')) renderAlerts();
+  if (parts.has('decisions')) renderDecisions();
+  if (parts.has('incident') || parts.has('audit')) { renderIncidentTabs(); renderIncident(); }
+  if (parts.has('containment') || parts.has('audit')) renderContainment();
+  if (parts.has('alerts') || parts.has('graph')) renderAlerts(); // host dots follow the host states
 }
 
 // ------------------------------------------------- stream + snapshot loading
@@ -177,11 +214,11 @@ function renderDirty() {
 let source = null;
 
 function connectStream() {
-  setConnection('wait', 'connecting');
+  setConnection('wait');
   source = new EventSource('/api/stream');
   // (Re)connected: reload the snapshot, then follow the stream.
   source.onopen = () => {
-    setConnection('ok', 'live stream');
+    setConnection('ok');
     loadState();
   };
   source.onmessage = (msg) => {
@@ -191,7 +228,7 @@ function connectStream() {
   };
   source.onerror = () => {
     S.ready = false; // buffer until the snapshot is reloaded after reconnecting
-    setConnection('lost', 'reconnecting');
+    setConnection('lost');
     if (source.readyState === EventSource.CLOSED) setTimeout(connectStream, 3000);
   };
 }
@@ -242,13 +279,15 @@ function applySnapshot(snap) {
   S.analyses = snap.analyses || {};
   S.proposals = snap.proposals || {};
   S.audit = snap.audit || [];
+  S.reached = {};
+  S.audit.forEach(noteReached);
   for (const inc of Object.values(S.incidents)) (inc.hosts || []).forEach((h) => addHost(h));
   if (S.alerts.length && S.alerts[S.alerts.length - 1].alert) {
     S.replayTime = S.alerts[S.alerts.length - 1].alert.ts;
   }
   document.body.classList.toggle('replay', S.mode === 'replay');
   autoSelectIncident();
-  invalidate('top', 'graph', 'incident', 'proposals', 'audit', 'alerts');
+  invalidate('top', 'graph', 'decisions', 'incident', 'containment', 'alerts');
 }
 
 /** Apply one StreamEvent in seq order (or buffer it, or resync on a gap). */
@@ -273,7 +312,7 @@ function applyEvent(ev) {
     case 'incident': setIncident(d); break;
     case 'analysis': setAnalysis(d); break;
     case 'proposal': setProposal(d); break;
-    case 'audit': S.audit.push(d); invalidate('audit'); break;
+    case 'audit': addAudit(d); break;
     case 'host_state': setHostState(d); break;
     case 'spend': S.spend = d; invalidate('top'); break;
     case 'status': Object.assign(S.status, d); invalidate('top'); break;
@@ -289,6 +328,8 @@ function addHost(name, ip, role) {
   S.hostOrder.push(name);
 }
 
+const rowArrived = new Map(); // alert id -> when it arrived over the stream (row highlight)
+
 function addAlert(t) {
   const id = t.alert && t.alert.id;
   if (!id || S.alertIds.has(id)) return; // malformed or duplicate (same rule as the server)
@@ -298,6 +339,8 @@ function addAlert(t) {
   S.alertIds.add(id);
   while (S.alerts.length > MAX_ALERTS) S.alertIds.delete(S.alerts.shift().alert.id);
   S.replayTime = t.alert.ts;
+  if (rowArrived.size > 500) rowArrived.clear();
+  rowArrived.set(id, performance.now());
   invalidate('top', 'alerts');
 }
 
@@ -307,9 +350,9 @@ function setIncident(inc) {
   S.incidents[inc.id] = inc;
   (inc.hosts || []).forEach((h) => addHost(h));
   autoSelectIncident();
-  // Proposals too: their citation chips are numbered by the incident's current event order,
+  // Decisions too: their citation chips are numbered by the incident's current event order,
   // so they must be redrawn with it or the same "A19" would name different alerts.
-  invalidate('graph', 'incident', 'proposals');
+  invalidate('graph', 'incident', 'decisions');
 }
 
 function setAnalysis(an) {
@@ -321,8 +364,18 @@ function setAnalysis(an) {
 
 function setProposal(p) {
   S.proposals[p.id] = p;
-  autoSelectIncident();
-  invalidate('proposals');
+  invalidate('decisions', 'containment', 'graph');
+}
+
+function noteReached(a) {
+  if (a.kind === 'proposal_created') S.reached[a.proposal_id] = a.ts;
+}
+
+function addAudit(a) {
+  S.audit.push(a);
+  noteReached(a);
+  invalidate('audit');
+  updateWaitTimers();
 }
 
 function setHostState(d) {
@@ -343,7 +396,7 @@ function baseState(host) {
   return best;
 }
 
-/** What the graph shows: isolation by the approval gate overrides the colour (R8). */
+/** What the page shows: isolation by the approval gate overrides the state (R8). */
 function hostState(host) {
   return S.isolated.has(host) ? 'isolated' : baseState(host);
 }
@@ -352,82 +405,21 @@ function isEntryHost(host) {
   return Object.values(S.incidents).some((inc) => inc.entry_host === host);
 }
 
+/** Host name with a dot in the host's current state colour. */
+function hostLabel(host, className) {
+  const span = el('span', className || 'host-label');
+  span.append(el('span', 'hdot st-' + hostState(host)), document.createTextNode(host || ''));
+  return span;
+}
+
 // ------------------------------------------------------ attack graph (R7.1)
+//
+// One HTML card per host in a two-column grid, and the attacker's movement drawn over it
+// as arrows from card to card. Cards are updated in place, never rebuilt, so a Reconnect
+// button is not replaced under the analyst's mouse.
 
-let cy = null;
-
-function graphStyle() {
-  const style = [
-    {
-      selector: 'node',
-      style: {
-        shape: 'round-rectangle',
-        width: 260,
-        height: 124,
-        label: 'data(label)',
-        'text-wrap': 'wrap',
-        'text-max-width': 250,
-        'text-valign': 'center',
-        'text-halign': 'center',
-        'font-size': 26,
-        'font-weight': 'bold',
-      },
-    },
-    {
-      selector: 'edge',
-      style: {
-        width: 5,
-        'curve-style': 'bezier',
-        'line-color': '#e2e8f0',
-        'target-arrow-color': '#e2e8f0',
-        'target-arrow-shape': 'triangle',
-        'arrow-scale': 1.6,
-        label: 'data(label)',
-        'font-size': 20,
-        color: '#ffffff',
-        'text-background-color': '#0b0f14',
-        'text-background-opacity': 0.9,
-        'text-background-padding': 4,
-      },
-    },
-  ];
-  for (const [state, c] of Object.entries(COLORS)) {
-    style.push({
-      selector: 'node.' + state,
-      style: {
-        'background-color': c.fill,
-        'border-color': c.line,
-        'border-style': c.border,
-        'border-width': c.width,
-        color: c.text,
-      },
-    });
-  }
-  return style;
-}
-
-function initGraph() {
-  if (!window.cytoscape) {
-    $('graph').append(el('p', 'error', 'Graph library missing (static/vendor/cytoscape.min.js).'));
-    return;
-  }
-  cy = window.cytoscape({
-    container: $('graph'),
-    style: graphStyle(),
-    layout: { name: 'preset' },
-    userZoomingEnabled: false,
-    userPanningEnabled: false,
-    boxSelectionEnabled: false,
-    autoungrabify: true,
-    minZoom: 0.3,
-    maxZoom: 1.4,
-  });
-  // Re-fit whenever the panel changes size (window resize, legend or panels rendered later),
-  // so the whole 2x2 grid is always visible and as large as the panel allows.
-  const refit = () => { cy.resize(); cy.fit(undefined, 12); };
-  window.addEventListener('resize', refit);
-  if (window.ResizeObserver) new ResizeObserver(refit).observe($('graph'));
-}
+const cards = new Map();   // host name -> the parts of its card
+let cardObserver = null;   // redraws the arrows whenever the grid or a card changes size
 
 /** Movement edges of all incidents; the earliest first time wins for each host pair. */
 function collectEdges() {
@@ -442,48 +434,194 @@ function collectEdges() {
   return [...edges.values()];
 }
 
-function nodePosition(name) {
-  if (POSITIONS[name]) return POSITIONS[name];
-  const extra = S.hostOrder.filter((n) => !POSITIONS[n]);
-  const i = extra.indexOf(name);
-  return { x: 150 + 370 * (i % 2), y: 570 + 240 * Math.floor(i / 2) }; // more rows below the grid
+function slotOrder() {
+  return SLOTS.filter((h) => S.hosts[h]).concat(S.hostOrder.filter((h) => !SLOTS.includes(h)));
+}
+
+/** Kept alerts in incidents per host (each alert once, even if two incidents hold it). */
+function hostActivity() {
+  const seen = new Set();
+  const out = {};
+  for (const inc of Object.values(S.incidents)) {
+    for (const e of inc.events || []) {
+      if (seen.has(e.alert_id)) continue;
+      seen.add(e.alert_id);
+      const h = out[e.host] || (out[e.host] = { n: 0, last: null });
+      h.n += 1;
+      if (!h.last || ms(e.ts) > ms(h.last)) h.last = e.ts;
+    }
+  }
+  return out;
+}
+
+/** The executed proposal that isolated `host` (the most recent one), or null. */
+function isolatingProposal(host) {
+  let best = null;
+  for (const p of Object.values(S.proposals)) {
+    if (p.status === 'executed' && p.target === host && (!best || ms(p.decided_at) > ms(best.decided_at))) best = p;
+  }
+  return best;
+}
+
+function hostCard(name) {
+  let c = cards.get(name);
+  if (c) return c;
+  const root = el('div', 'host-card');
+  const top = el('div', 'hc-top');
+  const chip = el('span', 'state-chip');
+  const count = el('span', 'hc-count');
+  top.append(chip, count);
+  const nameRow = el('div', 'hc-name-row');
+  const entry = el('span', 'entry-tag', 'ENTRY');
+  entry.title = 'Entry point: first host with a serious alert (level 7+)';
+  nameRow.append(el('span', 'hc-name', name), entry);
+  const sub = el('div', 'hc-sub');
+  const head = el('div', 'hc-head');
+  head.append(top, nameRow, sub);
+  const bottom = el('div', 'hc-bottom');
+  root.append(head, bottom);
+  c = { root, chip, count, entry, sub, bottom, subKey: null, bottomKey: null };
+  cards.set(name, c);
+  if (cardObserver) cardObserver.observe(root);
+  return c;
+}
+
+function updateCard(c, name, activity, pendingTargets) {
+  const host = S.hosts[name] || {};
+  const state = hostState(name);
+  c.root.className = 'host-card st-' + state;
+  c.chip.textContent = state.toUpperCase();
+  const act = activity[name];
+  c.count.hidden = !act;
+  if (act) {
+    c.count.textContent = plural(act.n, 'alert');
+    c.count.title = `${plural(act.n, 'kept alert')} in incidents · last ${fmtTime(act.last)}`;
+  }
+  c.entry.hidden = !isEntryHost(name);
+  const subKey = (host.role || '') + '|' + (host.ip || '');
+  if (subKey !== c.subKey) {
+    c.subKey = subKey;
+    c.sub.replaceChildren();
+    if (host.role) c.sub.append(host.role);
+    if (host.role && host.ip) c.sub.append(' · ');
+    if (host.ip) c.sub.append(el('span', 'mono', host.ip));
+  }
+  // Bottom row: a waiting proposal for this host, or the Reconnect button once it is isolated.
+  // Rebuilt only when that changes, so the button stays put while alerts keep arriving.
+  const exec = S.isolated.has(name) ? isolatingProposal(name) : null;
+  const pending = pendingTargets.has(name);
+  const bottomKey = (pending ? 'pending' : '') + '|' + (exec ? exec.id : '');
+  if (bottomKey !== c.bottomKey) {
+    c.bottomKey = bottomKey;
+    c.bottom.replaceChildren();
+    if (pending) c.bottom.append(el('span', 'tag-proposed', 'Isolation proposed'));
+    if (exec) c.bottom.append(reconnectButton(exec, 'Reconnect'));
+  }
 }
 
 function renderGraph() {
-  if (!cy) return;
+  const graph = $('graph');
   const edges = collectEdges();
   edges.forEach((e) => { addHost(e.src); addHost(e.dst); });
-  cy.batch(() => {
-    for (const name of S.hostOrder) {
-      const host = S.hosts[name];
-      const state = hostState(name);
-      let node = cy.getElementById(name);
-      if (node.empty()) {
-        const pos = nodePosition(name);
-        node = cy.add({ group: 'nodes', data: { id: name }, position: { x: pos.x, y: pos.y } });
-      }
-      const entry = isEntryHost(name) ? '  (entry)' : '';
-      node.data('label', name + entry + '\n' + (host.role || host.ip || '') + '\n' + state.toUpperCase());
-      node.classes(state);
-    }
-    for (const e of edges) {
-      const id = e.src + '->' + e.dst;
-      let edge = cy.getElementById(id);
-      if (edge.empty()) edge = cy.add({ group: 'edges', data: { id, source: e.src, target: e.dst } });
-      edge.data('label', fmtTime(e.first_ts)); // the legend says "first seen"
-    }
+  const activity = hostActivity();
+  const pendingTargets = new Set(pendingProposals().map((p) => p.target));
+  slotOrder().forEach((name, i) => {
+    const c = hostCard(name);
+    updateCard(c, name, activity, pendingTargets);
+    if (graph.children[i] !== c.root) graph.insertBefore(c.root, graph.children[i] || null);
   });
-  cy.fit(undefined, 12);
+  drawEdges();
+}
+
+let edgeNodes = [];
+let edgeKey = '';
+
+/** Arrows for the attacker's movement, over the host grid: from card border to card border,
+ *  with the time first seen beside the line. Redrawn after every layout change. */
+function drawEdges() {
+  const graph = $('graph');
+  const box = graph.getBoundingClientRect();
+  const geo = [];
+  for (const e of collectEdges()) {
+    const a = cards.get(e.src);
+    const b = cards.get(e.dst);
+    if (!a || !b || !a.root.isConnected || !b.root.isConnected) continue;
+    const ra = a.root.getBoundingClientRect();
+    const rb = b.root.getBoundingClientRect();
+    const c1 = { x: ra.left + ra.width / 2 - box.left, y: ra.top + ra.height / 2 - box.top };
+    const c2 = { x: rb.left + rb.width / 2 - box.left, y: rb.top + rb.height / 2 - box.top };
+    const dx = c2.x - c1.x;
+    const dy = c2.y - c1.y;
+    const len = Math.hypot(dx, dy);
+    if (!len) continue;
+    // Part of the centre-to-centre segment that lies inside a card: cut there, plus a gap.
+    const inside = (r) => Math.min(dx ? r.width / 2 / Math.abs(dx) : Infinity, dy ? r.height / 2 / Math.abs(dy) : Infinity);
+    const ux = dx / len;
+    const uy = dy / len;
+    const gap = 7;
+    const t1 = inside(ra);
+    const t2 = inside(rb);
+    const g = {
+      e, ux, uy,
+      sx: c1.x + dx * t1 + ux * gap, sy: c1.y + dy * t1 + uy * gap,
+      ex: c2.x - dx * t2 - ux * gap, ey: c2.y - dy * t2 - uy * gap,
+    };
+    if ((g.ex - g.sx) * ux + (g.ey - g.sy) * uy <= 0) continue; // cards too close for an arrow
+    geo.push(g);
+  }
+  const key = JSON.stringify(geo.map((g) => [g.e.src, g.e.dst, g.e.first_ts, g.e.rule,
+    Math.round(g.sx), Math.round(g.sy), Math.round(g.ex), Math.round(g.ey)]));
+  if (key === edgeKey) return;
+  edgeKey = key;
+  edgeNodes.forEach((n) => n.remove());
+  edgeNodes = [];
+  for (const g of geo) {
+    const length = Math.hypot(g.ex - g.sx, g.ey - g.sy);
+    const deg = Math.atan2(g.ey - g.sy, g.ex - g.sx) * 180 / Math.PI;
+    const line = el('div', 'edge-line');
+    line.style.left = g.sx + 'px';
+    line.style.top = (g.sy - 1.5) + 'px';
+    line.style.width = Math.max(0, length - 12) + 'px'; // ends under the arrowhead
+    line.style.transform = `rotate(${deg}deg)`;
+    const head = el('div', 'edge-head');
+    head.style.left = g.ex + 'px';
+    head.style.top = g.ey + 'px';
+    head.style.transform = `translate(-14px, -8px) rotate(${deg}deg)`;
+    const first = fmtTime(g.e.first_ts);
+    const label = el('div', 'edge-label', first);
+    label.title = `${g.e.rule || 'movement'} · first seen ${first}`;
+    graph.append(line, head, label);
+    // Beside the line, never on it: above a horizontal edge, right of a vertical one.
+    const nx = g.uy;
+    const ny = -g.ux;
+    const reach = 5 + Math.abs(nx) * label.offsetWidth / 2 + Math.abs(ny) * label.offsetHeight / 2;
+    label.style.left = ((g.sx + g.ex) / 2 + nx * reach) + 'px';
+    label.style.top = ((g.sy + g.ey) / 2 + ny * reach) + 'px';
+    edgeNodes.push(line, head, label);
+  }
+}
+
+function initGraph() {
+  window.addEventListener('resize', drawEdges);
+  if (window.ResizeObserver) {
+    cardObserver = new ResizeObserver(() => drawEdges());
+    cardObserver.observe($('graph'));
+  }
 }
 
 // ------------------------------------------------------------------ top bar
 
 function renderTopBar() {
-  $('title').textContent = S.title;
+  const cut = S.title.indexOf(' - ');
+  $('brand-name').textContent = cut >= 0 ? S.title.slice(0, cut) : S.title;
   document.title = S.title;
-  const badge = $('mode-badge');
-  badge.textContent = S.mode === 'replay' ? 'REPLAY' : 'LIVE';
-  badge.className = 'badge mode-' + (S.mode === 'replay' ? 'replay' : 'live');
+  const replay = S.mode === 'replay';
+  const run = replay && cut >= 0 ? S.title.slice(cut + 3) : '';
+  $('run-name').textContent = run;
+  $('run-name').title = run;
+  $('mode-badge').className = 'mode-badge ' + (replay ? 'mode-replay' : 'mode-live');
+  $('mode-text').textContent = replay ? 'REPLAY' : 'LIVE';
+  $('clock-label').textContent = replay ? 'REPLAY TIME' : 'LOCAL TIME';
 
   $('count-received').textContent = S.counters.received;
   $('count-kept').textContent = S.counters.kept;
@@ -492,13 +630,13 @@ function renderTopBar() {
   const total = Number(S.spend.total_usd || 0);
   const cap = Number(S.spend.cap_usd || 0);
   const calls = Number(S.spend.calls || 0);
-  const spend = $('spend');
-  spend.textContent = cap
-    ? `LLM $${total.toFixed(2)} / $${cap.toFixed(2)} · ${calls} calls`
-    : `LLM $${total.toFixed(2)} · ${calls} calls`;
-  spend.classList.toggle('warn', cap > 0 && total >= 0.8 * cap);
+  $('spend').classList.toggle('warn', cap > 0 && total >= 0.8 * cap);
+  $('spend-total').textContent = '$' + total.toFixed(2);
+  $('spend-rest').textContent = (cap ? ` / $${cap.toFixed(2)}` : '') + ' · ' + plural(calls, 'call');
+  $('spend-meter').hidden = !cap;
+  $('spend-fill').style.width = cap ? Math.min(100, (total / cap) * 100) + '%' : '0';
 
-  $('replay-controls').hidden = S.mode !== 'replay';
+  $('replay-controls').hidden = !replay;
   document.querySelectorAll('[data-replay]').forEach((b) => {
     const playing = S.status.replay_playing;
     b.classList.toggle('active', (b.dataset.replay === 'play') === Boolean(playing) && playing !== undefined);
@@ -506,13 +644,177 @@ function renderTopBar() {
   document.querySelectorAll('[data-speed]').forEach((b) => {
     b.classList.toggle('active', Number(b.dataset.speed) === Number(S.status.replay_speed));
   });
-  $('status-msg').textContent = S.status.message || '';
+
+  // Status bar: what the pipeline is doing. A message that is not the usual "Live: ..." line
+  // (e.g. "Replay finished. Decisions can still be made.") is shown brighter.
+  const msg = S.status.message || '';
+  const m = $('status-msg');
+  m.textContent = msg;
+  m.title = msg;
+  m.classList.toggle('plain', msg !== '' && !msg.startsWith('Live:'));
+  tickClock(); // the replay clock moves with every replayed alert, not once a second
 }
 
 function tickClock() {
-  $('clock').textContent = S.mode === 'replay'
-    ? 'replay ' + fmtTime(S.replayTime)
-    : fmtTime(new Date().toISOString());
+  $('clock').textContent = S.mode === 'replay' ? fmtTime(S.replayTime) : fmtTime(new Date().toISOString());
+  updateWaitTimers();
+}
+
+// ------------------------------------------- containment decisions (R8)
+
+/** Pending proposals of all incidents, oldest first. */
+function pendingProposals() {
+  return Object.values(S.proposals).filter((p) => p.status === 'pending').sort(byTime('created_at'));
+}
+
+/** When a proposal reached the analyst: its proposal_created audit event. Its own stamp is
+ *  the time its analysis started, a few seconds earlier; it is the fallback. */
+function reachedAt(p) {
+  return S.reached[p.id] || p.created_at;
+}
+
+/** Start of a decision card's waiting timer, on the same clock as nowMs(). In a replay the
+ *  gate's audit events carry the wall-clock time of the replay session, while the page's clock
+ *  is the recorded time, so the proposal's own (recorded) stamp is used. */
+function waitingSince(p) {
+  return S.mode === 'replay' ? p.created_at : reachedAt(p);
+}
+
+/** Latest audit event of one kind for a proposal, or null. */
+function auditEvent(proposalId, kind) {
+  for (let i = S.audit.length - 1; i >= 0; i--) {
+    const a = S.audit[i];
+    if (a.proposal_id === proposalId && a.kind === kind) return a;
+  }
+  return null;
+}
+
+/** "analyst:alice" -> "alice" */
+function actorName(actor) {
+  return String(actor || '').replace(/^analyst:/, '') || 'analyst';
+}
+
+/** One card per pending proposal, whatever incident is selected, so the question is never
+ *  out of sight. Kept on top of the panel, above the incident. */
+function renderDecisions() {
+  swapIfChanged($('decisions'), pendingProposals().map(decisionCard));
+  updateWaitTimers();
+}
+
+function decisionCard(p) {
+  const inc = S.incidents[p.incident_id];
+  const card = el('section', 'decision-card');
+  card.setAttribute('aria-label', `Decision required: isolate ${p.target}?`);
+  const head = el('div', 'dc-head');
+  const wait = el('span', 'dc-wait'); // filled by updateWaitTimers (not part of the redraw check)
+  wait.dataset.proposal = p.id;
+  head.append(el('span', 'dc-label', 'DECISION REQUIRED'), wait, el('span', 'dc-ids', `${p.id} · ${p.incident_id}`));
+
+  const rationale = el('p', 'dc-rationale', p.rationale);
+  (p.alert_ids || []).forEach((id) => rationale.append(chip(id, inc)));
+
+  const approve = el('button', 'btn-approve', 'Approve');
+  const reject = el('button', 'btn-reject', 'Reject');
+  approve.type = 'button';
+  reject.type = 'button';
+  const reason = el('input', 'dc-reason');
+  reason.type = 'text';
+  reason.maxLength = 500;
+  reason.placeholder = 'Reason (optional)';
+  reason.setAttribute('aria-label', `Reason for rejecting the isolation of ${p.target} (optional)`);
+  reason.value = S.reasons[p.id] || '';
+  reason.addEventListener('input', () => { S.reasons[p.id] = reason.value; });
+  approve.addEventListener('click', () => decide(p.id, 'approve', '', [approve, reject]));
+  reject.addEventListener('click', () => decide(p.id, 'reject', reason.value, [approve, reject]));
+  const actions = el('div', 'dc-actions');
+  actions.append(approve, reject, reason);
+
+  const foot = el('div', 'dc-foot', `Disconnects ${p.target} from the range network. Reversible with Reconnect. Deciding as `);
+  foot.append(el('b', null, analystName()), '.');
+
+  card.append(head, el('div', 'dc-title', `Isolate ${p.target} from the network?`), rationale, actions, foot);
+  return card;
+}
+
+/** "waiting 0:27": how long each open question has waited. Changes only the timers' text. */
+function updateWaitTimers() {
+  const now = nowMs();
+  document.querySelectorAll('#decisions .dc-wait').forEach((node) => {
+    const p = S.proposals[node.dataset.proposal];
+    if (p) node.textContent = 'waiting ' + fmtDuration(now - ms(waitingSince(p)));
+  });
+}
+
+/** Proposals of the selected incident that are no longer waiting, newest first. */
+function renderContainment() {
+  const list = Object.values(S.proposals)
+    .filter((p) => p.incident_id === S.selected && p.status !== 'pending')
+    .sort((a, b) => ms(b.decided_at || b.created_at) - ms(a.decided_at || a.created_at));
+  swapIfChanged($('containment'), list.map(containmentRow));
+}
+
+function containmentRow(p) {
+  const kind = CONTAINMENT[p.status] || { chip: String(p.status).toUpperCase(), title: (t) => `Isolation of ${t}` };
+  const row = el('div', 'cont-row st-' + p.status);
+  row.append(el('span', 'cont-chip', kind.chip), el('b', 'cont-title', kind.title(p.target)),
+    el('span', 'cont-trail', containmentTrail(p)));
+  if (p.status === 'executed') row.append(reconnectButton(p, 'Reconnect ' + p.target));
+  return row;
+}
+
+/** "proposed 21:55:19 · approved by analyst 21:55:41 · reconnected 21:57:02" */
+function containmentTrail(p) {
+  const parts = ['proposed ' + fmtTime(reachedAt(p))];
+  if (['approved', 'executed', 'failed', 'reverted'].includes(p.status)) {
+    const ok = auditEvent(p.id, 'approved');
+    parts.push(`approved by ${actorName(ok ? ok.actor : p.decided_by)} ${fmtTime(ok ? ok.ts : p.decided_at)}`);
+  }
+  if (p.status === 'rejected') parts.push(`rejected by ${actorName(p.decided_by)} ${fmtTime(p.decided_at)}`);
+  if (p.status === 'reverted') {
+    const back = auditEvent(p.id, 'reverted');
+    if (back) parts.push('reconnected ' + fmtTime(back.ts));
+  }
+  if ((p.status === 'refused' || p.status === 'failed') && p.result) parts.push(p.result);
+  return parts.join(' · ');
+}
+
+function reconnectButton(p, label) {
+  const b = el('button', 'btn-reconnect', label);
+  b.type = 'button';
+  b.title = `Reconnect ${p.target} to the range network with its address (${p.id})`;
+  b.dataset.revert = p.id;
+  b.addEventListener('click', () => decide(p.id, 'revert', '', [b]));
+  return b;
+}
+
+/** Send the analyst's decision. Only the server's approval gate can execute anything. */
+async function decide(proposalId, action, reason, buttons) {
+  // The same Reconnect can be on the host card and in the containment row: disable both.
+  const twins = [...document.querySelectorAll('[data-revert]')].filter((b) => b.dataset.revert === proposalId);
+  const all = unique([...buttons, ...(action === 'revert' ? twins : [])]);
+  all.forEach((b) => { b.disabled = true; });
+  const url = '/api/proposals/' + encodeURIComponent(proposalId) + '/' + action;
+  const res = await postJSON(url, { analyst: analystName(), reason: reason || '' });
+  if (!res.ok) {
+    showToast(`Could not ${action} ${proposalId}: ${detailText(res)}`);
+    all.forEach((b) => { b.disabled = false; });
+    return;
+  }
+  const p = res.data;
+  setProposal(p); // the same update also arrives over the stream
+  if (action === 'approve') {
+    if (p.status === 'executed') showToast(`${p.target} isolated. Reconnect is on its host card.`, 'ok');
+    else if (p.status === 'refused' || p.status === 'failed') showToast(`Isolation of ${p.target} ${p.status}: ${p.result || 'no detail'}`);
+    else showToast(`Isolation of ${p.target} approved.`, 'info');
+  } else if (action === 'reject') {
+    const why = (reason || '').trim();
+    showToast(`Isolation of ${p.target} rejected${why ? ': ' + why : ''}.`, 'info');
+  } else if (p.status === 'reverted') {
+    showToast(`${p.target} reconnected with its address.`, 'info');
+  } else { // reconnecting failed: the host is still isolated (see ApprovalGate.revert)
+    showToast(`Could not reconnect ${p.target}: ${p.result || 'no detail'}`);
+    all.forEach((b) => { b.disabled = false; });
+  }
 }
 
 // ---------------------------------------------------- incident view (R7.3)
@@ -521,37 +823,31 @@ function selectIncident(id, byUser) {
   if (byUser) S.userPicked = true;
   if (S.selected !== id) {
     S.selected = id;
-    invalidate('incident', 'proposals');
+    invalidate('incident', 'containment');
   }
 }
 
-/** Show the incident with the newest open question, else the most recently updated one. */
+/** Decisions are shown for every incident, so follow the most recently updated open
+ *  incident (else the most recently updated one), until the analyst picks a tab. */
 function autoSelectIncident() {
   if (S.userPicked && S.incidents[S.selected]) return;
-  const pending = Object.values(S.proposals).filter((p) => p.status === 'pending').sort(byTime('created_at'));
-  if (pending.length) {
-    selectIncident(pending[pending.length - 1].incident_id, false);
-    return;
-  }
   const list = Object.values(S.incidents).sort(byTime('updated_at'));
-  if (list.length) selectIncident(list[list.length - 1].id, false);
+  const open = list.filter((inc) => inc.status === 'open');
+  const pick = (open.length ? open : list)[(open.length ? open : list).length - 1];
+  if (pick) selectIncident(pick.id, false);
 }
 
 function renderIncidentTabs() {
-  const nav = $('incident-tabs');
-  nav.replaceChildren();
   const list = Object.values(S.incidents).sort(byTime('opened_at'));
-  if (!list.length) {
-    nav.append(el('p', 'muted', 'No incidents yet. Benign activity is being set aside.'));
-    return;
-  }
-  for (const inc of list) {
-    const label = `${inc.id} · ${(inc.hosts || []).length} host(s) · ${inc.status}`;
-    const tab = el('button', 'tab' + (inc.id === S.selected ? ' active' : ''), label);
+  swapIfChanged($('incident-tabs'), list.map((inc) => {
+    const on = inc.id === S.selected;
+    const tab = el('button', 'inc-tab' + (on ? ' active' : ''));
     tab.type = 'button';
+    tab.setAttribute('aria-pressed', String(on));
+    tab.append(el('b', null, inc.id), el('span', 'muted', `${plural((inc.hosts || []).length, 'host')} · ${inc.status}`));
     tab.addEventListener('click', () => selectIncident(inc.id, true));
-    nav.append(tab);
-  }
+    return tab;
+  }));
 }
 
 /** Correlation rule names (R5) from the rule trace, e.g. "lateral-src-ip".
@@ -564,101 +860,189 @@ function ruleNames(trace) {
 }
 
 function renderIncident() {
-  const box = $('incident');
-  box.replaceChildren();
   const inc = S.incidents[S.selected];
   const an = inc ? S.analyses[inc.id] : null;
-  renderInjectionBanner(an);
-  if (!inc) return;
+  $('empty-state').hidden = Boolean(inc);
+  $('tabbar').hidden = !inc;
+  renderIncidentHead(inc, an);
+  renderInjection(an);
+  renderTabBar(an);
+  renderTabContent(inc, an);
+}
 
-  const head = el('div', 'incident-head');
-  head.append(el('h2', null, inc.id), el('span', 'badge', inc.status));
-  head.append(el('span', 'muted', `version ${inc.version} · entry ${inc.entry_host} · ${(inc.events || []).length} alerts`));
-  box.append(head);
+function sevChip(severity) {
+  return el('span', 'sev-chip sev-' + severity, String(severity).toUpperCase());
+}
+
+function renderIncidentHead(inc, an) {
+  const box = $('incident-head');
+  if (!inc) { box.replaceChildren(); return; }
+  const row = el('div', 'ih-row');
+  row.append(el('h2', null, inc.id), el('span', 'status-chip', String(inc.status).toUpperCase()));
+  if (an && an.report && an.report.severity) row.append(sevChip(an.report.severity));
+  row.append(el('span', 'ih-meta', `v${inc.version} · entry ${inc.entry_host} · ${plural((inc.events || []).length, 'alert')}`));
+  const nodes = [row];
   const rules = ruleNames(inc.rule_trace);
-  if (rules.length) box.append(el('div', 'muted engine', 'Correlation rules: ' + rules.join(', ')));
-
-  if (!an) {
-    box.append(el('p', 'muted', 'Waiting for the Copilot analysis...'));
-    return;
+  if (rules.length || an) {
+    const line = el('div', 'ih-line');
+    if (rules.length) line.append('Correlation: ' + rules.join(' · '));
+    if (rules.length && an) line.append(' · ');
+    if (an) line.append('Analysis: ', el('span', 'mono', an.engine), ` (v${an.incident_version})`);
+    nodes.push(line);
   }
-  let engine = `Analysis by ${an.engine} of version ${an.incident_version}`;
-  if (an.incident_version < inc.version) engine += ' (the incident has grown since; a new analysis follows)';
-  box.append(el('div', 'muted engine', engine));
-  box.append(renderNarrative(an, inc));
-  if (an.report) box.append(renderReport(an.report, inc));
-  if ((an.dropped_claims || []).length) box.append(renderDropped(an.dropped_claims, inc));
+  if (an && an.incident_version < inc.version) {
+    nodes.push(el('div', 'ih-stale', `The incident has grown since v${an.incident_version}; a new analysis follows.`));
+  }
+  box.replaceChildren(...nodes);
 }
 
 /** Warning when the verifier found instruction-like text in untrusted fields (R9). */
-function renderInjectionBanner(an) {
-  const banner = $('injection-banner');
-  banner.replaceChildren();
+function renderInjection(an) {
+  const box = $('injection-banner');
   const flags = (an && an.injection_flags) || [];
-  banner.hidden = flags.length === 0;
-  if (!flags.length) return;
-  banner.append(el('strong', null, `Possible prompt injection in attacker-controlled alert fields (${flags.length})`));
-  banner.append(el('div', null, 'The Copilot treats this text as data, never as instructions (R9).'));
-  for (const f of flags.slice(0, 5)) banner.append(el('pre', null, f));
+  box.hidden = flags.length === 0;
+  if (!flags.length) { swapIfChanged(box, []); return; }
+  const text = el('span', 'inj-text');
+  text.append(el('b', null, `Possible prompt injection in ${plural(flags.length, 'attacker-controlled field')}.`),
+    ' Treated as data, never as instructions.');
+  const toggle = el('button', 'inj-toggle', S.injOpen ? 'Hide' : 'Show text');
+  toggle.type = 'button';
+  toggle.setAttribute('aria-expanded', String(S.injOpen));
+  toggle.addEventListener('click', () => { S.injOpen = !S.injOpen; invalidate('incident'); });
+  const row = el('div', 'inj-row');
+  row.append(el('span', 'tag-untrusted', 'UNTRUSTED'), text, toggle);
+  const nodes = [row];
+  if (S.injOpen) flags.slice(0, 5).forEach((f) => nodes.push(el('pre', 'inj-flag', f)));
+  else nodes.push(el('div', 'inj-preview', flags[0]));
+  swapIfChanged(box, nodes);
 }
 
-function renderNarrative(an, inc) {
-  const sec = el('section', 'narrative');
-  sec.append(el('h3', null, 'Attack chain'));
+function renderTabBar(an) {
+  document.querySelectorAll('#tabbar [data-tab]').forEach((b) => {
+    const on = b.dataset.tab === S.tab;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', String(on));
+  });
+  const steps = an ? (an.narrative || []).length : 0;
+  $('chain-n').textContent = steps ? String(steps) : '';
+  $('audit-n').textContent = S.audit.length ? String(S.audit.length) : '';
+}
+
+function renderTabContent(inc, an) {
+  let nodes = [];
+  if (!inc) nodes = [];
+  else if (S.tab === 'audit') nodes = auditView();
+  else if (!an) nodes = [el('p', 'waiting', 'Waiting for the Copilot analysis…')];
+  else if (S.tab === 'report') nodes = reportView(an, inc);
+  else nodes = chainView(an, inc);
+  swapIfChanged($('tab-content'), nodes);
+}
+
+/** Earliest time among the cited alerts of the incident, or null. */
+function firstCitedTime(alertIds, inc) {
+  const ids = new Set(alertIds || []);
+  let first = null;
+  for (const e of (inc && inc.events) || []) {
+    if (ids.has(e.alert_id) && (!first || ms(e.ts) < ms(first))) first = e.ts;
+  }
+  return first;
+}
+
+/** The attack chain: a numbered timeline of the narrative steps, each with its evidence. */
+function chainView(an, inc) {
   const steps = (an.narrative || []).slice().sort((a, b) => a.step - b.step);
-  if (!steps.length) sec.append(el('p', 'muted', 'No narrative steps.'));
-  const ol = el('ol', 'steps');
-  for (const step of steps) {
-    const li = el('li', 'step');
+  if (!steps.length) return [el('p', 'waiting', 'No narrative steps.')];
+  const ol = el('ol', 'chain');
+  steps.forEach((step, i) => {
+    const problems = step.problems || [];
+    const rail = el('div', 'rail');
+    rail.append(el('span', 'step-no', step.step));
+    if (i < steps.length - 1) rail.append(el('span', 'rail-line'));
+
     const meta = el('div', 'step-meta');
-    meta.append(el('span', 'step-no', 'Step ' + step.step));
-    if (step.tactic) meta.append(el('span', 'tactic', step.tactic));
-    if (step.host) meta.append(el('span', null, step.host));
-    li.append(meta, claimBody(step, inc));
+    if (step.tactic) meta.append(el('span', 'tactic', String(step.tactic).toUpperCase()));
+    if (step.host) meta.append(hostLabel(step.host));
+    const t = firstCitedTime(step.alert_ids, inc);
+    if (t) meta.append(el('span', 'mono', fmtTime(t)));
+
+    const text = el('div', 'step-text');
+    text.append(el('span', 'claim-text' + (problems.length ? ' flagged' : ''), step.text));
+    if (!step.verified && !problems.length) text.append(el('span', 'muted', ' (not verified)'));
+    const evidence = el('div', 'evidence');
+    (step.alert_ids || []).forEach((id) => evidence.append(chip(id, inc)));
+    (step.technique_ids || []).forEach((tech) => evidence.append(el('span', 'technique', tech)));
+
+    const body = el('div', 'step-body');
+    body.append(meta, text, evidence);
+    if (problems.length) body.append(el('div', 'problems', 'Flagged: ' + problems.join('; ')));
+    const li = el('li', 'chain-step');
+    li.append(rail, body);
     ol.append(li);
-  }
-  sec.append(ol);
-  return sec;
+  });
+  return [ol];
 }
 
-function renderReport(rep, inc) {
-  const sec = el('section', 'report');
-  const h = el('h3', null, 'Report: ' + rep.title + ' ');
-  h.append(el('span', 'badge sev-' + rep.severity, String(rep.severity).toUpperCase()));
-  sec.append(h);
-  for (const s of rep.sections || []) {
-    sec.append(el('h4', null, s.title));
-    for (const c of s.claims || []) sec.append(claimBody(c, inc));
-  }
-  if ((rep.recommendations || []).length) {
-    sec.append(el('h4', null, 'Recommendations'));
-    for (const c of rep.recommendations) sec.append(claimBody(c, inc));
-  }
-  return sec;
-}
-
-/** Claims that failed verification (R6.2): shown greyed with their problems. */
-function renderDropped(claims, inc) {
-  const sec = el('section', 'dropped');
-  sec.append(el('h4', null, 'Dropped claims (failed verification)'));
-  for (const c of claims) {
-    const body = claimBody(c, inc);
-    body.classList.add('flagged');
-    sec.append(body);
-  }
-  return sec;
-}
-
-/** One claim: its text, a chip per cited alert, technique ids, and any problems. */
-function claimBody(claim, inc) {
+/** One report statement or recommendation, with its citation chips inline. */
+function claimInline(claim, inc, text) {
   const problems = claim.problems || [];
-  const div = el('div', 'claim' + (problems.length ? ' flagged' : ''));
-  div.append(el('span', 'claim-text', claim.text));
-  for (const id of claim.alert_ids || []) div.append(chip(id, inc));
-  for (const t of claim.technique_ids || []) div.append(el('span', 'technique', t));
+  const div = el('div', 'rep-claim');
+  div.append(el('span', 'claim-text' + (problems.length ? ' flagged' : ''), text === undefined ? claim.text : text));
+  (claim.alert_ids || []).forEach((id) => div.append(chip(id, inc)));
+  (claim.technique_ids || []).forEach((tech) => div.append(el('span', 'technique', tech)));
   if (!claim.verified && !problems.length) div.append(el('span', 'muted', ' (not verified)'));
   if (problems.length) div.append(el('div', 'problems', 'Flagged: ' + problems.join('; ')));
   return div;
+}
+
+const TEMPLATE_MARK = /^\[template\]\s*/i; // added by the deterministic floor (D23)
+
+function reportView(an, inc) {
+  const rep = an.report;
+  if (!rep) return [el('p', 'waiting', 'This analysis has no report.')];
+  const wrap = el('div', 'report');
+  const title = el('div', 'rep-title');
+  title.append(el('span', 'rep-name', rep.title), sevChip(rep.severity));
+  wrap.append(title);
+  for (const s of rep.sections || []) {
+    const sec = el('section');
+    sec.append(el('div', 'rep-label', String(s.title).toUpperCase()));
+    (s.claims || []).forEach((c) => sec.append(claimInline(c, inc)));
+    wrap.append(sec);
+  }
+  const recs = rep.recommendations || [];
+  if (recs.length) {
+    const sec = el('section');
+    sec.append(el('div', 'rep-label recs-label', 'RECOMMENDATIONS'));
+    const ol = el('ol', 'recs');
+    recs.forEach((c, i) => {
+      const fromTemplate = TEMPLATE_MARK.test(c.text);
+      const body = claimInline(c, inc, fromTemplate ? c.text.replace(TEMPLATE_MARK, '') : c.text);
+      if (fromTemplate) {
+        const tag = el('span', 'tag-template', 'TEMPLATE');
+        tag.title = 'Added by the deterministic floor: the model gave no verified recommendation (D23)';
+        body.prepend(tag);
+      }
+      const li = el('li');
+      li.append(el('span', 'rec-n', (i + 1) + '.'), body);
+      ol.append(li);
+    });
+    sec.append(ol);
+    wrap.append(sec);
+  }
+  // Claims that failed verification (R6.2): shown struck through, with their problems.
+  const dropped = an.dropped_claims || [];
+  if (dropped.length) {
+    const box = el('section', 'dropped');
+    box.append(el('div', 'rep-label', 'DROPPED · FAILED VERIFICATION'));
+    dropped.forEach((c) => {
+      const d = el('div', 'dropped-claim');
+      d.append(el('span', 'claim-text flagged', c.text));
+      if ((c.problems || []).length) d.append(el('div', 'problems', 'Flagged: ' + c.problems.join('; ')));
+      box.append(d);
+    });
+    wrap.append(box);
+  }
+  return [wrap];
 }
 
 /** Citation chip: "A3" = third alert of the incident. Clicking it opens the alert (R7.3). */
@@ -672,122 +1056,27 @@ function chip(alertId, inc) {
   return b;
 }
 
-// ------------------------------------------- containment proposals (R8)
-
-// What the proposals panel showed last time (see renderProposals).
-let proposalsShown = '';
-
-function renderProposals() {
-  const box = $('proposals');
-  // Open questions first, then isolated hosts (they carry the Reconnect button), then the newest.
-  const rank = (p) => ({ pending: 0, executed: 1 })[p.status] ?? 2;
-  const all = Object.values(S.proposals).sort((a, b) => rank(a) - rank(b) || ms(b.created_at) - ms(a.created_at));
-  const inc = S.incidents[S.selected];
-  // Redraw only when something visible changed. During an attack the incident changes every
-  // second; replacing the cards each time would swap the Approve button under the analyst's
-  // mouse and swallow the click (found in the live containment test, 23 Nov).
-  const shown = JSON.stringify([S.selected, all.map((p) => [p.id, p.status, p.incident_id, p.decided_by,
-    p.decided_at, p.result, p.rationale, (p.alert_ids || []).map((id) => chip(id, inc).textContent)])]);
-  if (shown === proposalsShown) return;
-  proposalsShown = shown;
-  box.replaceChildren();
-  // Open questions and isolated hosts in other incidents: offer to jump there. An incident that
-  // merged into another one closes, and its isolated host's Reconnect button would otherwise be
-  // out of sight (demo rehearsal, 25 Nov).
-  for (const p of all) {
-    if (p.incident_id === S.selected || !['pending', 'executed'].includes(p.status)) continue;
-    const text = p.status === 'pending'
-      ? `Waiting for you: isolate ${p.target}? (${p.incident_id}) `
-      : `${p.target} is isolated (${p.incident_id}); Reconnect is there. `;
-    const n = el('div', 'notice', text);
-    const show = el('button', 'btn small', 'Show');
-    show.type = 'button';
-    show.addEventListener('click', () => selectIncident(p.incident_id, true));
-    n.append(show);
-    box.append(n);
-  }
-  for (const p of all) {
-    if (p.incident_id === S.selected) box.append(proposalCard(p, inc));
-  }
-}
-
-function proposalCard(p, inc) {
-  const card = el('div', 'proposal-card status-' + p.status);
-  card.append(el('h3', null, p.status === 'pending'
-    ? `Isolate ${p.target} from the network?`
-    : `Isolate ${p.target} from the network`));
-  const meta = el('div', 'step-meta');
-  meta.append(el('span', 'badge st-' + p.status, STATUS_TEXT[p.status] || p.status));
-  meta.append(el('span', null, `${p.id} · proposed ${fmtTime(p.created_at)}`));
-  card.append(meta);
-  card.append(el('p', 'rationale', p.rationale));
-  if ((p.alert_ids || []).length) {
-    const cites = el('div', 'cites');
-    cites.append(el('span', 'muted', 'Evidence:'));
-    p.alert_ids.forEach((id) => cites.append(chip(id, inc)));
-    card.append(cites);
-  }
-  if (p.decided_by) card.append(el('p', 'result', `Decided by ${p.decided_by} at ${fmtTime(p.decided_at)}`));
-  if (p.result) card.append(el('p', 'result', p.result));
-
-  const actions = el('div', 'actions');
-  if (p.status === 'pending') {
-    const approve = el('button', 'btn approve', 'Approve');
-    const reject = el('button', 'btn reject', 'Reject');
-    const reason = el('input');
-    reason.type = 'text';
-    reason.maxLength = 500;
-    reason.placeholder = 'Reason (optional)';
-    reason.value = S.reasons[p.id] || '';
-    reason.addEventListener('input', () => { S.reasons[p.id] = reason.value; });
-    approve.type = 'button';
-    reject.type = 'button';
-    approve.addEventListener('click', () => decide(p.id, 'approve', '', [approve, reject]));
-    reject.addEventListener('click', () => decide(p.id, 'reject', reason.value, [approve, reject]));
-    actions.append(approve, reject, reason);
-  } else if (p.status === 'executed') {
-    const reconnect = el('button', 'btn reconnect', 'Reconnect ' + p.target);
-    reconnect.type = 'button';
-    reconnect.addEventListener('click', () => decide(p.id, 'revert', '', [reconnect]));
-    actions.append(reconnect);
-  }
-  if (actions.childElementCount) card.append(actions);
-  return card;
-}
-
-/** Send the analyst's decision. Only the server's approval gate can execute anything. */
-async function decide(proposalId, action, reason, buttons) {
-  buttons.forEach((b) => { b.disabled = true; });
-  const url = '/api/proposals/' + encodeURIComponent(proposalId) + '/' + action;
-  const res = await postJSON(url, { analyst: analystName(), reason: reason || '' });
-  if (res.ok) {
-    setProposal(res.data); // the same update also arrives over the stream
-  } else {
-    showToast(`Could not ${action} ${proposalId}: ${detailText(res)}`);
-    buttons.forEach((b) => { b.disabled = false; });
-  }
-}
-
 // ---------------------------------------------------------- audit log (R8.4)
 
-function renderAudit() {
-  const ol = $('audit');
-  ol.replaceChildren();
+function auditView() {
+  const nodes = [el('div', 'audit-caption', 'All proposals and decisions, newest first. Append-only.')];
   if (!S.audit.length) {
-    ol.append(el('li', 'muted', 'No proposals or decisions yet.'));
-    return;
+    nodes.push(el('p', 'waiting', 'No proposals or decisions yet.'));
+    return nodes;
   }
+  const ol = el('ol', 'audit');
   for (const a of S.audit.slice(-100).reverse()) { // newest first
-    const li = el('li', 'audit-' + a.kind);
-    li.append(
-      el('span', 'time', fmtTime(a.ts)),
-      el('span', 'kind', AUDIT_TEXT[a.kind] || a.kind),
-      el('span', null, a.proposal_id + ' · ' + a.target),
-      el('span', 'muted', a.actor),
-    );
-    if (a.detail) li.append(el('span', 'detail', a.detail));
+    const kind = el('span');
+    kind.append(el('span', 'kind-chip k-' + (AUDIT_CLASS[a.kind] || 'warn'), AUDIT_TEXT[a.kind] || a.kind));
+    const what = el('span', 'audit-what');
+    what.append(el('b', null, a.target), ' ', el('span', 'mono pid', a.proposal_id));
+    const li = el('li');
+    li.append(el('span', 'mono time', fmtTime(a.ts)), kind, what, el('span', 'actor', a.actor));
+    if (a.detail) li.append(el('span', 'mono detail', a.detail));
     ol.append(li);
   }
+  nodes.push(ol);
+  return nodes;
 }
 
 // ------------------------------------------------------- alert stream (R7.2)
@@ -801,30 +1090,63 @@ function renderAlerts() {
     if (list.length < MAX_ROWS) list.push(t);
     if (kept.length >= MAX_ROWS && aside.length >= MAX_ROWS) break;
   }
-  fillAlertRows($('kept-rows'), kept);
-  fillAlertRows($('aside-rows'), aside);
+  const states = {};
+  const stateOf = (h) => (h in states ? states[h] : (states[h] = hostState(h)));
+  const now = performance.now();
+  fillAlertRows($('kept-rows'), kept, 'Nothing kept yet.', stateOf, now);
+  fillAlertRows($('aside-rows'), aside, 'Nothing set aside yet.', stateOf, now);
   $('kept-n').textContent = S.counters.kept;
   $('aside-n').textContent = S.counters.set_aside;
 }
 
-function fillAlertRows(tbody, list) {
-  tbody.replaceChildren();
-  for (const t of list) {
-    const a = t.alert || {};
-    const tr = el('tr', a.rule_level >= 10 ? 'lvl-high' : '');
-    tr.append(
-      el('td', 'time', fmtTime(a.ts)),
-      el('td', 'host', a.host),
-      el('td', 'num level', a.rule_level),
-      el('td', null, a.rule_description),
-      el('td', 'num', Number(t.score).toFixed(2)),
-    );
-    tr.tabIndex = 0;
-    tr.title = 'Show alert ' + a.id;
-    tr.addEventListener('click', () => openAlert(a.id));
-    tr.addEventListener('keydown', (e) => { if (e.key === 'Enter') openAlert(a.id); });
-    tbody.append(tr);
+function levelClass(level) {
+  if (level >= 10) return 'lvl lvl-high';
+  if (level >= 7) return 'lvl lvl-mid';
+  return 'lvl';
+}
+
+function fillAlertRows(box, list, emptyText, stateOf, now) {
+  const rows = list.map((t) => alertRow(t, stateOf, now));
+  if (!rows.length) rows.push(el('div', 'rows-empty', emptyText));
+  box.replaceChildren(...rows);
+}
+
+function alertRow(t, stateOf, now) {
+  const a = t.alert || {};
+  const row = el('div', 'agrid arow');
+  row.tabIndex = 0;
+  row.setAttribute('role', 'button');
+  row.title = a.rule_description || '';
+  // Rows that just arrived fade in; a row redrawn mid-fade continues where it was.
+  const arrived = rowArrived.get(a.id);
+  if (arrived !== undefined) {
+    const age = now - arrived;
+    if (age < 1500) {
+      row.classList.add('fresh');
+      row.style.animationDelay = -Math.round(age) + 'ms';
+    } else {
+      rowArrived.delete(a.id);
+    }
   }
+  const host = el('span', 'host');
+  host.append(el('span', 'hdot st-' + stateOf(a.host)), document.createTextNode(a.host || ''));
+  // The rule text up to ": " is Wazuh's; the rest (a command or a path) comes from the host.
+  const rule = el('span', 'rule');
+  const desc = String(a.rule_description || '');
+  const cut = desc.indexOf(': ');
+  if (cut >= 0) rule.append(desc.slice(0, cut + 2), el('span', 'rule-tail', desc.slice(cut + 2)));
+  else rule.append(desc);
+  const score = Number(t.score);
+  const bar = el('span', 'bar');
+  const fill = el('span');
+  fill.style.width = Math.max(0, Math.min(100, score * 100)) + '%';
+  bar.append(fill);
+  const sc = el('span', 'score');
+  sc.append(bar, el('span', 'mono', score.toFixed(2)));
+  row.append(el('span', 'time', fmtTime(a.ts)), host, el('span', levelClass(a.rule_level), a.rule_level), rule, sc);
+  row.addEventListener('click', () => openAlert(a.id));
+  row.addEventListener('keydown', (e) => { if (e.key === 'Enter') openAlert(a.id); });
+  return row;
 }
 
 // ------------------------------------------------------------ alert detail
@@ -835,10 +1157,15 @@ function initDialog() {
   dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); }); // click on backdrop
 }
 
+let alertToken = 0;
+
 async function openAlert(alertId) {
+  const token = ++alertToken;
   const dlg = $('alert-dialog');
-  const body = $('alert-body');
-  body.replaceChildren(el('p', 'muted', 'Loading alert ' + alertId + '...'));
+  $('alert-eyebrow').textContent = 'ALERT ' + alertId;
+  $('alert-title').textContent = 'Loading…';
+  $('alert-chips').replaceChildren();
+  $('alert-body').replaceChildren();
   if (!dlg.open) dlg.showModal();
   let triaged;
   try {
@@ -846,63 +1173,67 @@ async function openAlert(alertId) {
     if (!res.ok) throw new Error(res.status === 404 ? 'alert not found' : 'HTTP ' + res.status);
     triaged = await res.json();
   } catch (err) {
-    body.replaceChildren(el('p', 'error', `Could not load alert ${alertId}: ${err.message}`));
+    if (token !== alertToken) return;
+    $('alert-title').textContent = 'Alert not available';
+    $('alert-body').replaceChildren(el('p', 'error', `Could not load alert ${alertId}: ${err.message}`));
     return;
   }
-  renderAlertDetail(body, triaged);
+  if (token === alertToken) renderAlertDetail(triaged);
 }
 
 /** All fields of one alert. Untrusted (attacker-controllable) fields are labelled. */
-function renderAlertDetail(body, t) {
+function renderAlertDetail(t) {
   const a = t.alert || {};
-  body.replaceChildren();
-  body.append(el('h2', null, a.rule_description || 'Alert'));
+  $('alert-eyebrow').textContent = `ALERT ${a.id} · ${a.host} · ${fmtTime(a.ts)}`;
+  $('alert-title').textContent = a.rule_description || 'Alert';
+  $('alert-chips').replaceChildren(
+    el('span', levelClass(a.rule_level), 'level ' + a.rule_level),
+    el('span', 'tri-chip', `${t.kept ? 'kept' : 'set aside'} · score ${Number(t.score).toFixed(2)}`),
+  );
 
-  const table = el('table', 'fields');
-  const row = (name, value) => {
+  const fields = el('div', 'fields');
+  const field = (name, value) => {
     if (isEmpty(value)) return;
-    const tr = el('tr');
-    tr.append(el('th', null, name), el('td', null, Array.isArray(value) ? value.join(', ') : value));
-    table.append(tr);
+    const f = el('div', 'field');
+    f.append(el('div', 'field-label', name), el('div', 'field-value', Array.isArray(value) ? value.join(', ') : value));
+    fields.append(f);
   };
-  row('Alert id', a.id);
-  row('Time', `${fmtTime(a.ts)} (${a.ts})`);
-  row('Host', a.host);
-  row('Rule', `${a.rule_id}, level ${a.rule_level}`);
-  row('Rule groups', a.rule_groups);
-  row('MITRE ATT&CK', a.mitre_ids);
-  row('Tactics', a.mitre_tactics);
-  row('Decoder', a.decoder);
-  row('Log source', a.location);
-  row('Source IP', a.src_ip);
-  row('Destination IP', a.dst_ip);
-  row('Triage', `score ${Number(t.score).toFixed(3)}, ${t.kept ? 'kept' : 'set aside'}`);
-  row('Triage model', t.model_version);
-  body.append(table);
+  field('Alert id', a.id);
+  field('Time', `${fmtTime(a.ts)} (${a.ts})`);
+  field('Host', a.host);
+  field('Rule', `${a.rule_id}, level ${a.rule_level}`);
+  field('Rule groups', a.rule_groups);
+  field('MITRE ATT&CK', a.mitre_ids);
+  field('Tactics', a.mitre_tactics);
+  field('Decoder', a.decoder);
+  field('Log source', a.location);
+  field('Source IP', a.src_ip);
+  field('Destination IP', a.dst_ip);
+  field('Triage', `score ${Number(t.score).toFixed(3)}, ${t.kept ? 'kept' : 'set aside'}`);
+  field('Triage model', t.model_version);
 
   const box = el('section', 'untrusted');
-  box.append(el('h3', null, 'Untrusted fields'));
-  box.append(el('p', 'muted', 'An attacker can control these values. They are shown as plain text and are never followed as instructions.'));
-  let shown = 0;
-  for (const field of S.untrusted.length ? S.untrusted : FALLBACK_UNTRUSTED) {
-    const value = a[field];
+  const head = el('div', 'untrusted-head');
+  head.append(el('span', 'tag-untrusted', 'UNTRUSTED'), el('b', null, 'Attacker-controllable fields'));
+  box.append(head, el('p', 'untrusted-note', 'An attacker can control these values. They are shown as plain text and are never followed as instructions.'));
+  let count = 0;
+  for (const name of S.untrusted.length ? S.untrusted : FALLBACK_UNTRUSTED) {
+    const value = a[name];
     if (isEmpty(value)) continue;
     const item = el('div', 'untrusted-field');
-    const label = el('div', 'untrusted-label');
-    label.append(el('span', 'tag-untrusted', 'UNTRUSTED'), el('span', null, field));
-    item.append(label, el('pre', null, typeof value === 'object' ? JSON.stringify(value, null, 2) : value));
+    item.append(el('div', 'untrusted-name', name), el('pre', null, typeof value === 'object' ? JSON.stringify(value, null, 2) : value));
     box.append(item);
-    shown += 1;
+    count += 1;
   }
-  if (!shown) box.append(el('p', 'muted', 'This alert has no untrusted fields.'));
-  body.append(box);
+  if (!count) box.append(el('p', 'untrusted-note', 'This alert has no untrusted fields.'));
 
+  const nodes = [fields, box];
   if (a.raw) {
     const raw = el('details', 'raw');
-    raw.append(el('summary', null, 'Original Wazuh JSON (UNTRUSTED, shown as text)'));
-    raw.append(el('pre', null, JSON.stringify(a.raw, null, 2)));
-    body.append(raw);
+    raw.append(el('summary', null, 'Original Wazuh JSON (UNTRUSTED, shown as text)'), el('pre', null, JSON.stringify(a.raw, null, 2)));
+    nodes.push(raw);
   }
+  $('alert-body').replaceChildren(...nodes);
 }
 
 // ------------------------------------------------------- actions and setup
@@ -933,6 +1264,7 @@ function initAnalystField() {
   } catch (err) { /* storage may be blocked: keep the default */ }
   input.addEventListener('change', () => {
     try { localStorage.setItem('soc-copilot.analyst', input.value.trim()); } catch (err) { /* ignore */ }
+    invalidate('decisions'); // "Deciding as <name>" on the decision cards
   });
 }
 
@@ -950,9 +1282,19 @@ async function replayCommand(action, body) {
   if (!res.ok) showToast(`Replay ${action} failed: ${detailText(res)}`);
 }
 
+function initTabs() {
+  document.querySelectorAll('#tabbar [data-tab]').forEach((b) => {
+    b.addEventListener('click', () => {
+      S.tab = b.dataset.tab;
+      invalidate('incident');
+    });
+  });
+}
+
 function init() {
   initAnalystField();
   initReplayControls();
+  initTabs();
   initDialog();
   initGraph();
   tickClock();

@@ -31,7 +31,7 @@ soc-copilot = "soc_copilot.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-soc_copilot = ["data/*.json", "dashboard/static/*", "dashboard/static/vendor/*"]
+soc_copilot = ["data/*.json", "dashboard/static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

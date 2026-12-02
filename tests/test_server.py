@@ -394,19 +394,19 @@ def test_unknown_hosts_from_incidents_are_added_to_the_graph():
 # ----------------------------------------------------------------- static dashboard
 
 
-def test_index_is_served_and_uses_the_vendored_cytoscape(env):
+def test_index_is_served_with_only_local_files(env):
     res = env.client.get("/")
     assert res.status_code == 200 and res.headers["content-type"].startswith("text/html")
-    assert 'src="/static/vendor/cytoscape.min.js"' in res.text
     assert 'src="/static/app.js"' in res.text
-    assert "https://" not in res.text  # nothing loaded from the internet (offline replay)
+    assert 'href="/static/style.css"' in res.text
+    assert "https://" not in res.text and "http://" not in res.text  # offline replay (R7.5)
+    assert re.findall(r'<script src="([^"]+)"', res.text) == ["/static/app.js"]  # no third-party script
 
-    lib = env.client.get("/static/vendor/cytoscape.min.js")
-    assert lib.status_code == 200 and len(lib.content) > 100_000
-    assert b"cytoscape" in lib.content
     js = env.client.get("/static/app.js")
     assert js.status_code == 200 and js.headers["cache-control"] == "no-cache"
-    assert env.client.get("/static/style.css").status_code == 200
+    css = env.client.get("/static/style.css")
+    assert css.status_code == 200
+    assert "@import" not in css.text and "url(" not in css.text  # no web fonts or remote images
 
 
 def test_dashboard_script_never_renders_data_as_html():

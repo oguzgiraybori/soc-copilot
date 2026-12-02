@@ -2,7 +2,7 @@
 
 Routes
   GET  /                               the dashboard page (static files, no build step)
-  GET  /static/...                     app.js, style.css and vendored Cytoscape.js (offline, R7.5)
+  GET  /static/...                     app.js and style.css (nothing from the internet, R7.5)
   GET  /api/state                      full snapshot, so a page reload restores everything
   GET  /api/stream                     Server-Sent Events: one "data: <StreamEvent JSON>" per event
   GET  /api/alerts/{alert_id}          one alert with all its fields (citations, R7.3)
