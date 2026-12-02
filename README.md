@@ -13,6 +13,12 @@ Two things, measured against each other:
    cited attack chain, an incident report, and a containment proposal that runs **only after
    the analyst approves it**.
 
+![The SOC Copilot dashboard during a replayed attack](docs/figures/dashboard.png)
+
+*The dashboard during a replay of the live demo rehearsal: the isolation decision waiting for
+the analyst (top right), the attack graph with the attacker's move from web-01 to db-01 (left),
+the cited attack chain, and the alerts triage kept and set aside (bottom).*
+
 ![Architecture](docs/figures/architecture.png)
 
 ```
