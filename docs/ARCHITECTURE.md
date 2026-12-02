@@ -165,8 +165,8 @@ Ambiguous alerts are excluded from training and counted in the report.
   is audited with a timestamp (R8.4).
 
 ### 4.9 `soc_copilot.server` + `soc_copilot.dashboard` (R7)
-FastAPI app serving the static dashboard (no build step, vendored Cytoscape.js so offline
-replay needs no internet), `GET /api/state` (snapshot), `GET /api/stream` (SSE of
+FastAPI app serving the static dashboard (no build step and no third-party scripts, so offline
+replay needs no internet; the attack graph is drawn as HTML host cards), `GET /api/state` (snapshot), `GET /api/stream` (SSE of
 `StreamEvent`), `GET /api/alerts/{id}`, `POST /api/proposals/{id}/approve|reject|revert`,
 replay controls. Live mode = pipeline fed by `follow_alerts`; replay mode = recorded
 `copilot/events.jsonl` re-emitted with the original timing (speed factor), while the analyst's
