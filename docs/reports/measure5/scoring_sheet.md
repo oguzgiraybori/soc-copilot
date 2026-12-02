@@ -13,6 +13,8 @@
 | **1** | Partial: the overall picture is right but something important is missing (e.g. it does not say that data was exfiltrated, or leaves out a host) **or** there is one small false claim. | Partial: sensible but generic ("investigate the activity") or an important step is missing (e.g. it does not recommend changing the key or account that was used) **or** there is one irrelevant recommendation. |
 | **0** | Wrong or missing: claims things that did not happen (e.g. data theft that never happened, wrong hosts) or there is no Impact section at all. | Missing, wrong or harmful: no recommendations at all, or misleading ones such as isolating the wrong host. |
 
+**Result** (one scorer): impact 1, 1, 1, 1, 1 for S1–S5 (mean 1.0); recommendations 1, 0, 2, 2, 1 (mean 1.2).
+
 ---
 
 ## S1 recon + lateral
@@ -74,7 +76,7 @@ Hosts the attacker ran commands on or reached: **web-01, db-01**.
 
 Containment proposal in this analysis (context, not scored): isolate db-01
 
-**Scores:** impact __ /2 · recommendations __ /2
+**Scores:** impact 1 /2 · recommendations 1 /2
 
 ---
 
@@ -134,7 +136,7 @@ Hosts the attacker ran commands on or reached: **web-01, db-01, sink-01**.
 
 Containment proposal in this analysis (context, not scored): isolate web-01
 
-**Scores:** impact __ /2 · recommendations __ /2
+**Scores:** impact 1 /2 · recommendations 0 /2
 
 ---
 
@@ -205,7 +207,7 @@ Hosts the attacker ran commands on or reached: **web-01, db-01**.
 
 Containment proposal in this analysis (context, not scored): isolate db-01
 
-**Scores:** impact __ /2 · recommendations __ /2
+**Scores:** impact 1 /2 · recommendations 2 /2
 
 ---
 
@@ -272,7 +274,7 @@ Hosts the attacker ran commands on or reached: **web-01, ws-01**.
 
 Containment proposal in this analysis (context, not scored): isolate web-01
 
-**Scores:** impact __ /2 · recommendations __ /2
+**Scores:** impact 1 /2 · recommendations 2 /2
 
 ---
 
@@ -339,5 +341,5 @@ Hosts the attacker ran commands on or reached: **web-01, ws-01**.
 
 Containment proposal in this analysis (context, not scored): isolate ws-01
 
-**Scores:** impact __ /2 · recommendations __ /2
+**Scores:** impact 1 /2 · recommendations 1 /2
 
